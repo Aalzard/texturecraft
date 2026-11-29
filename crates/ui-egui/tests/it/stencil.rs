@@ -202,6 +202,29 @@ fn the_stencil_hides_and_stays_put_while_the_quick_mask_is_painted() {
     assert!(harness.query_by_role_and_label(Role::Tab, "Stencil").is_some(), "back when the quick mask is done");
 }
 
+/// The Stencil section's Project whole image bakes the stencil as one undo step, and Base color only sets the stencil's option
+#[test]
+fn project_whole_image_bakes_the_stencil_in_one_step_and_base_color_only_toggles() {
+    let (mut harness, name) = projection_app();
+    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({"image": name})).unwrap();
+    harness.run_steps(3);
+    assert!(harness.state().session.tool.stencil.as_ref().is_some_and(|stencil| !stencil.base_color_only), "off to start with");
+
+    harness.get_by_label("Base color only").scroll_to_me();
+    harness.run_steps(3);
+    harness.get_by_label("Base color only").click();
+    harness.run_steps(3);
+    assert!(harness.state().session.tool.stencil.as_ref().is_some_and(|stencil| stencil.base_color_only), "the toggle sets the stencil's option");
+
+    let steps = history(&harness);
+    harness.get_by_role_and_label(Role::Button, "Project whole image").scroll_to_me();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::Button, "Project whole image").click();
+    harness.run_steps(3);
+    assert_eq!(history(&harness), steps + 1, "one step: {:?}", harness.state().session.history_labels());
+    assert_eq!(harness.state().session.undo_label(), Some("Project whole image"));
+}
+
 #[test]
 fn the_2d_view_says_projection_paints_in_3d_and_paints_nothing() {
     let (mut harness, name) = projection_app();
