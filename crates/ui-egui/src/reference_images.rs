@@ -64,7 +64,7 @@ fn state_id() -> Id {
     Id::unique("texturecraft-reference-panel")
 }
 
-/// The egui memory key of the rectangle the panel drew in, with its frame number.
+/// The egui memory key of the rectangle the panel drew in, with its frame number and viewport.
 fn rect_id() -> Id {
     Id::unique("texturecraft-reference-panel-rect")
 }
@@ -188,10 +188,12 @@ fn rect_is_current(drawn: u64, now: u64) -> bool {
     now.saturating_sub(drawn) <= 1
 }
 
-/// Where the Reference panel was drawn last frame (`None` once it is closed or hidden).
+/// Where the Reference panel was drawn last frame in the viewport being run (`None` once it is
+/// closed or hidden, or when it was drawn in another one: a floated panel's rectangle is in its own
+/// window's coordinates, so it says nothing about a drop on the main window).
 pub fn panel_rect(ctx: &egui::Context) -> Option<Rect> {
-    let (rect, drawn) = ctx.data(|d| d.get_temp::<(Rect, u64)>(rect_id()))?;
-    rect_is_current(drawn, ctx.cumulative_frame_nr()).then_some(rect)
+    let (rect, drawn, viewport) = ctx.data(|d| d.get_temp::<(Rect, u64, egui::ViewportId)>(rect_id()))?;
+    (viewport == ctx.viewport_id() && rect_is_current(drawn, ctx.cumulative_frame_nr())).then_some(rect)
 }
 
 /// Is `path` a file the panel can take as an image (by its extension)? Anything else dropped on
@@ -234,7 +236,7 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tk = Tokens::get(&ctx);
     let mut st = ctx.data(|d| d.get_temp::<PanelState>(state_id())).unwrap_or_default();
     // Read the frame number before taking the data lock: asking the context inside it deadlocks
-    let drawn_at = (ui.max_rect(), ctx.cumulative_frame_nr());
+    let drawn_at = (ui.max_rect(), ctx.cumulative_frame_nr(), ctx.viewport_id());
     ctx.data_mut(|d| d.insert_temp(rect_id(), drawn_at));
     if let Some(id) = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take() {
         st.selected = Some(id);
@@ -441,6 +443,22 @@ mod tests {
         for no in ["model.tcraft", "mesh.obj", "scene.glb", "noext", "archive.zip", ""] {
             assert!(!is_image_file(Path::new(no)), "{no}");
         }
+    }
+
+    /// A floated panel's rectangle is in its own window's coordinates: a drop on the main window
+    /// is never matched against it (it took files dropped where the main window's coordinates
+    /// happened to fall inside it).
+    #[test]
+    fn a_panel_drawn_in_another_viewport_takes_no_drops_here() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let now = ctx.cumulative_frame_nr();
+        ctx.data_mut(|d| d.insert_temp(rect_id(), (rect, now, egui::ViewportId::from_hash_of("floating reference panel"))));
+        assert_eq!(panel_rect(&ctx), None, "drawn in another window");
+        // Asked before taking the data lock: asking the context inside it deadlocks
+        let here = ctx.viewport_id();
+        ctx.data_mut(|d| d.insert_temp(rect_id(), (rect, now, here)));
+        assert_eq!(panel_rect(&ctx), Some(rect), "drawn in this window");
     }
 
     /// An image decoded again (a reload after the linked file changed) gets a texture of its own,
