@@ -731,7 +731,7 @@ or MCP session read files: linked references stay `missing` there.
 
 | Command | Params → result |
 |---|---|
-| `reference.add` | `{path \| resource, name?, storage?: embedded\|linked}` → `{id, name, storage, status, width, height, …}`. `path` is refused through `command.run` like every path (use `resource.import`, then `resource`). |
+| `reference.add` | `{path \| resource, name?, storage?: embedded\|linked}` → `{id, name, storage, status, width, height, …}`. `path` (a host file) is refused by the MCP server's `command_run`, like every host path (use `resource_import`, then `resource`); the desktop control channel's `command.run` accepts it. |
 | `reference.remove` | `{id}` (also unpins it) |
 | `reference.list` | `{}` → `{references: [{id, name, storage, path?, status, error?, width, height, flipH, flipV, grayscale}], overlay}` |
 | `reference.set` | `{id, name?, flipH?, flipV?, grayscale?}` |

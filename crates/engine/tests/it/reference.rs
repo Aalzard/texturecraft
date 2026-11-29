@@ -402,3 +402,49 @@ fn a_linked_path_that_is_not_a_regular_file_is_never_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Writes `session`'s snapshot (with `references` in place of its own) to `path`, as the desktop
+/// autosave writes its copy into a folder of its own.
+fn write_copy(session: &Session, references: Option<Vec<texturecraft_engine::core::Reference>>, path: &std::path::Path) {
+    let mut snapshot = session.project_snapshot();
+    if let Some(references) = references {
+        snapshot.project.references = references;
+    }
+    texturecraft_engine::formats::RamReservation::for_save().unwrap().save(path, &snapshot).unwrap();
+}
+
+/// A copy opened from another folder (the autosave copy) finds its linked files only when the
+/// links are written absolute: the project's own relative `../pic.png` points at nothing there.
+#[test]
+fn a_copy_in_another_folder_finds_linked_files_through_absolute_paths() {
+    let dir = scratch("absolute_copy");
+    std::fs::create_dir_all(dir.join("job")).unwrap();
+    std::fs::create_dir_all(dir.join("autosave").join("deep")).unwrap();
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    let project = dir.join("job").join("p.tcraft");
+    let mut s = session();
+    let id = s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+    assert_eq!(list(&mut s)[0]["path"], "../pic.png");
+
+    let status = |copy: &std::path::Path| {
+        let mut open = texturecraft_engine::file_cmds::open_path(&copy.display().to_string()).unwrap();
+        list(&mut open)[0]["status"].as_str().unwrap_or_default().to_string()
+    };
+    let plain = dir.join("autosave").join("deep").join("plain.tcraft");
+    write_copy(&s, None, &plain);
+    assert_eq!(status(&plain), "missing", "the relative link is lost from the copy's folder");
+
+    let absolute = dir.join("autosave").join("deep").join("absolute.tcraft");
+    let references = s.references_absolute();
+    let stored = match &references[0].source {
+        texturecraft_engine::core::ReferenceSource::Linked { path } => path.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(std::path::Path::new(&stored).is_absolute(), "{stored}");
+    write_copy(&s, Some(references), &absolute);
+    assert_eq!(status(&absolute), "ok");
+    // The session's own project keeps its relative path
+    assert_eq!(list(&mut s)[0]["path"], "../pic.png");
+    assert!(s.reference_image(id).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

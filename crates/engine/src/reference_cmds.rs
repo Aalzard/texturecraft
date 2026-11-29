@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add reference image",
             [],
             None,
-            "{path | resource, name?, storage?: embedded|linked} → {id, name, width, height}; `path` (a file) is not available in the browser or over the control channel's `command.run`; `resource` names an imported image resource; `linked` keeps a path (relative to the project file once it is saved) instead of a copy in the project",
+            "{path | resource, name?, storage?: embedded|linked} → {id, name, width, height}; `path` (a file) is not available in the browser or through the MCP server's `command_run`; `resource` names an imported image resource; `linked` keeps a path (relative to the project file once it is saved) instead of a copy in the project",
             always,
             add
         ),
@@ -502,6 +502,25 @@ impl Session {
                 ReferenceSource::Linked { path } => {
                     Reference { source: ReferenceSource::Linked { path: rebase_path(path, base.as_deref(), new_dir) }, ..r.clone() }
                 }
+                _ => r.clone(),
+            })
+            .collect()
+    }
+
+    /// The references with every linked path that resolves written as an absolute path: for a
+    /// copy of the project that is opened from another folder (the autosave copy), where a path
+    /// relative to the project's own folder would point at nothing.
+    pub fn references_absolute(&self) -> Vec<Reference> {
+        let base = self.reference_base();
+        self.doc
+            .project
+            .references
+            .iter()
+            .map(|r| match &r.source {
+                ReferenceSource::Linked { path } => match resolve_path(path, base.as_deref()) {
+                    Some(abs) => Reference { source: ReferenceSource::Linked { path: abs.to_string_lossy().replace('\\', "/") }, ..r.clone() },
+                    None => r.clone(),
+                },
                 _ => r.clone(),
             })
             .collect()
