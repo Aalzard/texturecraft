@@ -372,3 +372,33 @@ fn adding_a_named_reference_is_one_undo_step() {
     assert!(s.doc.project.references.is_empty(), "one undo removes the named reference");
 }
 
+/// A linked path that names something other than a regular file (a folder here; a FIFO or
+/// `/dev/zero` on Unix, which would block or read for ever) is flagged without being read.
+#[test]
+fn a_linked_path_that_is_not_a_regular_file_is_never_read() {
+    let dir = scratch("not_a_file");
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+    let project = dir.join("p.tcraft");
+    let mut s = session();
+    let id = s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+    // A hand-edited project points the link at a folder
+    let mut targets = vec!["folder.png".to_string()];
+    if cfg!(unix) {
+        targets.push("/dev/zero".to_string());
+    }
+    for target in targets {
+        let mut hostile = texturecraft_engine::file_cmds::open_path(&project.display().to_string()).unwrap();
+        if let Some(r) = hostile.doc.project.references.iter_mut().find(|r| r.id == id) {
+            r.source = texturecraft_engine::core::ReferenceSource::Linked { path: target.clone() };
+        }
+        execute(&mut hostile, "reference.reload", &json!({"id": id})).unwrap();
+        let r = list(&mut hostile)[0].clone();
+        assert_eq!(r["status"], "invalid", "{target}: {r}");
+        assert!(r["error"].as_str().unwrap_or_default().contains("not a file"), "{target}: {r}");
+        assert!(execute(&mut hostile, "reference.add", &json!({"path": dir.join(&target).display().to_string()})).is_err(), "{target}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

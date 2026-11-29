@@ -307,6 +307,17 @@ pub fn rebase_path(stored: &str, old_base: Option<&std::path::Path>, new_dir: &s
     }
 }
 
+/// The bytes of file `path`, reading at most `cap + 1` of them, so a file that grows after its size
+/// was checked can never make the read unbounded (one byte over `cap` is enough for
+/// [`RefImage::from_bytes`] to refuse it).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_capped(path: &std::path::Path, cap: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(cap as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 // ---------- session ----------
 
 impl Session {
@@ -339,7 +350,8 @@ impl Session {
         }
     }
 
-    /// Load linked.
+    /// Read and decode the linked file `stored` (resolved against the project's folder), only when
+    /// this session follows links; every failure is a status, never a panic.
     #[cfg(not(target_arch = "wasm32"))]
     fn load_linked(&self, stored: &str) -> RefEntry {
         if !self.read_linked_files {
@@ -350,8 +362,11 @@ impl Session {
         };
         let state = match std::fs::metadata(&abs) {
             Err(e) => Err(RefError::Missing(format!("{}: {e}", abs.display()))),
+            // A project file may name a folder, a FIFO or a device (`/dev/zero`): opening or reading
+            // one can block or never end, so only regular files are read
+            Ok(m) if !m.is_file() => Err(RefError::Invalid(format!("{} is not a file", abs.display()))),
             Ok(m) if m.len() > MAX_BYTES as u64 => Err(RefError::Invalid(format!("{} is larger than {} MB", abs.display(), MAX_BYTES >> 20))),
-            Ok(_) => match std::fs::read(&abs) {
+            Ok(_) => match read_capped(&abs, MAX_BYTES) {
                 Ok(bytes) => RefImage::from_bytes(&bytes).map(Arc::new).map_err(|e| RefError::Invalid(format!("{}: {e}", abs.display()))),
                 Err(e) => Err(RefError::Missing(format!("{}: {e}", abs.display()))),
             },
@@ -359,7 +374,7 @@ impl Session {
         RefEntry { state, resolved: Some(abs) }
     }
 
-    /// Load linked.
+    /// Linked files in the browser: there is no file system, so the reference reports why.
     #[cfg(target_arch = "wasm32")]
     fn load_linked(&self, stored: &str) -> RefEntry {
         RefEntry { state: Err(RefError::Missing(format!("{stored}: linked files can't be read in the browser"))), resolved: None }
@@ -420,10 +435,13 @@ impl Session {
     #[cfg(not(target_arch = "wasm32"))]
     fn add_reference_file_named(&mut self, path: &str, linked: bool, name: Option<String>) -> Result<u64> {
         let meta = std::fs::metadata(path).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
+        if !meta.is_file() {
+            return Err(bad("reference.add", format!("{path} is not a file")));
+        }
         if meta.len() > MAX_BYTES as u64 {
             return Err(bad("reference.add", format!("{path} is larger than {} MB", MAX_BYTES >> 20)));
         }
-        let bytes = std::fs::read(path).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
+        let bytes = read_capped(std::path::Path::new(path), MAX_BYTES).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
         let link = if linked {
             self.read_linked_files = true;
             let abs = std::path::absolute(path).map(|p| normalize(&p)).map_err(|e| bad("reference.add", format!("{path}: {e}")))?;
