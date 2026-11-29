@@ -457,7 +457,7 @@ Details of the audit and the workflow: [photo-projection.md](photo-projection.md
 | Command | Params | Notes |
 |---|---|---|
 | `tool.stencil` | `{image?, center?, scale?, rotation?, tile?, opacity?, baseColorOnly?, clear?}` | Place an imported image (`resource.import`) as a screen-space stencil; every brush tool paints through it (`tool.stroke`), the Projection tool (`tool.projection`) paints its colors. `baseColorOnly` limits the Projection tool's strokes to the base color |
-| `tool.stencil.project` | `{viewport?, backfaceCulling?, angleFade?: [from, to], occlusion?}` | Bake the whole stencil from the current camera onto the visible surface of the selected layer or mask, one undo step; back faces and hidden surfaces stay clean, surfaces seen at a grazing angle fade out (defaults: the brush's culling and angle fade) |
+| `tool.stencil.project` | `{viewport?: [w, h] (16–16384 px a side; anything else is an error), backfaceCulling?, angleFade?: [from, to], occlusion?}` | Bake the whole stencil from the current camera onto the visible surface of the selected layer or mask, one undo step; back faces and hidden surfaces stay clean, surfaces seen at a grazing angle fade out (defaults: the brush's culling and angle fade) |
 
 ## MCP server
 

@@ -1045,7 +1045,7 @@ fn project_whole_image_bakes_the_stencil_from_the_camera() {
         s.caches[0].composite.value(c, (hit.uv.x * 256.0) as u32, (hit.uv.y * 256.0) as u32)
     };
     let rough = at(&s, 150.0, Channel::Roughness)[0];
-    let r = execute(&mut s, "tool.stencil.project", &json!({"viewport": [0, 0], "angleFade": [70, 85]})).unwrap();
+    let r = execute(&mut s, "tool.stencil.project", &json!({"angleFade": [70, 85]})).unwrap();
     assert!(r["tiles"].as_u64().unwrap() > 0);
     s.update();
     let (left, right) = (at(&s, 150.0, Channel::BaseColor), at(&s, 250.0, Channel::BaseColor));
@@ -1110,6 +1110,8 @@ fn project_whole_image_refuses_bad_params_and_changes_nothing() {
         json!({"angleFade": {"from": 1, "to": 2}}),
         json!({"backfaceCulling": "yes"}),
         json!({"occlusion": 1}),
+        json!({"viewport": [0, 0]}),
+        json!({"viewport": [800, "600"]}),
     ] {
         let error = execute(&mut s, "tool.stencil.project", &bad).unwrap_err();
         assert!(error.to_string().contains("tool.stencil.project"), "{bad}: {error}");
