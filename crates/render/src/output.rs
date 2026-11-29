@@ -54,7 +54,8 @@ pub struct SizeRequest {
 pub enum SizeError {
     UnknownPreset(String),
     BadScale(u32),
-    TooSmall { side: u32 },
+    /// The whole size asked for (a derived edge included), so the message shows which edge is short.
+    TooSmall { width: u32, height: u32 },
     TooLarge { width: u32, height: u32, max: u32, limit: &'static str },
 }
 
@@ -67,7 +68,9 @@ impl fmt::Display for SizeError {
                 write!(f, "unknown size preset `{id}` (one of {})", ids.join(", "))
             }
             SizeError::BadScale(s) => write!(f, "render scale {s} must be 1, 2 or 4"),
-            SizeError::TooSmall { side } => write!(f, "render size {side} must be at least {MIN_SIDE} pixels"),
+            SizeError::TooSmall { width, height } => {
+                write!(f, "render size {width}x{height} is under the minimum of {MIN_SIDE} pixels a side; raise the size or the render scale")
+            }
             SizeError::TooLarge { width, height, max, limit } => {
                 write!(f, "render size {width}x{height} is over the {limit} of {max} pixels a side; lower the size or the render scale")
             }
@@ -99,14 +102,13 @@ pub fn resolve(viewport: [f32; 2], req: &SizeRequest, max_side: u32, limit: &'st
         (None, Some(h)) => (h as f32 * rw / rh, h as f32),
         (None, None) => (rw, rh),
     };
-    let edge = |v: f32| (v.round().max(1.0) as u64).saturating_mul(u64::from(scale));
+    // 0 stays 0 (not 1) so the error shows the size the caller asked for
+    let edge = |v: f32| (v.round().max(0.0) as u64).saturating_mul(u64::from(scale));
     let (w, h) = (edge(w), edge(h));
-    for side in [w, h] {
-        if side < u64::from(MIN_SIDE) {
-            return Err(SizeError::TooSmall { side: side as u32 });
-        }
-    }
     let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    if w < u64::from(MIN_SIDE) || h < u64::from(MIN_SIDE) {
+        return Err(SizeError::TooSmall { width: clamp(w), height: clamp(h) });
+    }
     if w > u64::from(max_side) || h > u64::from(max_side) {
         return Err(SizeError::TooLarge { width: clamp(w), height: clamp(h), max: max_side, limit });
     }
@@ -176,5 +178,23 @@ mod tests {
         assert!(matches!(go(SizeRequest { width: Some(u32::MAX), ..Default::default() }, 4096), Err(SizeError::TooLarge { .. })));
         assert!(resolve([f32::NAN, f32::INFINITY], &SizeRequest::default(), 4096, "x").is_err(), "a NaN viewport collapses to 1 px: too small");
         assert!(resolve([0.0, -5.0], &SizeRequest { width: Some(64), ..Default::default() }, 4096, "x").is_ok());
+    }
+
+    /// An edge derived from the aspect ratio is checked like a given one, and the error shows the
+    /// whole size asked for (a width of 0 reads 0, not 1), so the caller sees which edge is short.
+    #[test]
+    fn a_derived_edge_under_the_minimum_names_the_whole_size() {
+        // 16 wide at the 1280 x 800 viewport's aspect ratio is 10 high
+        let e = go(SizeRequest { width: Some(16), ..Default::default() }, 4096).unwrap_err();
+        assert_eq!(e, SizeError::TooSmall { width: 16, height: 10 });
+        assert!(e.to_string().contains("16x10") && e.to_string().contains("16 pixels"), "{e}");
+        // The same width at 2x clears the minimum: the multiplier counts
+        assert_eq!(go(SizeRequest { width: Some(16), scale: Some(2), ..Default::default() }, 4096), Ok([32, 20]));
+        // A preset's aspect ratio derives the edge when one is chosen
+        let e = go(SizeRequest { preset: Some("hd".into()), height: Some(8), ..Default::default() }, 4096).unwrap_err();
+        assert_eq!(e, SizeError::TooSmall { width: 14, height: 8 });
+        let e = go(SizeRequest { width: Some(0), ..Default::default() }, 4096).unwrap_err();
+        assert_eq!(e, SizeError::TooSmall { width: 0, height: 0 });
+        assert!(e.to_string().starts_with("render size 0x0 "), "{e}");
     }
 }

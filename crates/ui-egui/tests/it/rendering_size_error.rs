@@ -30,12 +30,12 @@ fn a_size_over_the_limit_is_an_error_not_a_render_at_another_size() {
 #[test]
 fn a_size_under_the_minimum_is_an_error_too() {
     let h = rendering(ImageExport { width: 4, height: 4, scale: 1, ..ImageExport::default() });
-    h.get_by_label_contains("at least 16 pixels");
+    h.get_by_label_contains("under the minimum of 16 pixels");
 }
 
 #[test]
 fn a_size_that_fits_renders_without_an_error() {
     let h = rendering(ImageExport { width: 64, height: 48, scale: 1, ..ImageExport::default() });
     assert!(h.query_by_label_contains("pixels a side").is_none());
-    assert!(h.query_by_label_contains("at least 16 pixels").is_none());
+    assert!(h.query_by_label_contains("under the minimum of 16 pixels").is_none());
 }
