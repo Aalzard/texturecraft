@@ -55,8 +55,16 @@ pub enum SizeError {
     UnknownPreset(String),
     BadScale(u32),
     /// The whole size asked for (a derived edge included), so the message shows which edge is short.
-    TooSmall { width: u32, height: u32 },
-    TooLarge { width: u32, height: u32, max: u32, limit: &'static str },
+    TooSmall {
+        width: u32,
+        height: u32,
+    },
+    TooLarge {
+        width: u32,
+        height: u32,
+        max: u32,
+        limit: &'static str,
+    },
 }
 
 impl fmt::Display for SizeError {
