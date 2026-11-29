@@ -7,10 +7,17 @@ use texturecraft_compose::PaintTarget;
 use texturecraft_core::Channel;
 use texturecraft_paint::{CommitSource, ProjectCtx, Staging, commit_layer, commit_mask, project_coverage};
 
-use crate::commands::{CommandSpec, always, boolp};
+use crate::commands::{CommandSpec, always, bad};
 use crate::tool_cmds::viewport_of;
 use crate::{EngineError, Result, Session, cmd};
 
+/// The command's id (`cmd!` wants a literal), for its parameter errors
+const COMMAND: &str = "tool.stencil.project";
+
+/// Largest angle-fade bound: the angle from the view direction at which a surface is edge-on
+const MAX_ANGLE_FADE_DEGREES: f64 = 90.0;
+
+/// The command's specs
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
         "tool.stencil.project",
@@ -23,7 +30,43 @@ pub fn specs() -> Vec<CommandSpec> {
     )]
 }
 
+/// The optional boolean `key`: Ok(None) when absent, an error when present but not a boolean
+fn bool_param(p: &Value, key: &str) -> Result<Option<bool>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(bad(COMMAND, format!("{key} must be true or false"))),
+    }
+}
+
+/// The optional `angleFade` `[from, to]` in degrees (0..=90, `from` not past `to`): Ok(None) when absent, an error when malformed
+fn angle_fade_param(p: &Value) -> Result<Option<(f32, f32)>> {
+    let value = match p.get("angleFade") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(value) => value,
+    };
+    let bounds = value.as_array().and_then(|bounds| match bounds.as_slice() {
+        [from, to] => Some((from.as_f64()?, to.as_f64()?)),
+        _ => None,
+    });
+    let Some((from, to)) = bounds else { return Err(bad(COMMAND, "angleFade must be [from, to], two numbers of degrees")) };
+    let in_range = |degrees: f64| (0.0..=MAX_ANGLE_FADE_DEGREES).contains(&degrees);
+    if !in_range(from) || !in_range(to) {
+        return Err(bad(COMMAND, format!("angleFade degrees must be between 0 and {MAX_ANGLE_FADE_DEGREES}")));
+    }
+    if from > to {
+        return Err(bad(COMMAND, "angleFade must start before it ends: [from, to] with from <= to"));
+    }
+    Ok(Some((from as f32, to as f32)))
+}
+
+/// Bake the stencil from the current camera onto the surface (see the command's params)
 fn project(s: &mut Session, p: &Value) -> Result<Value> {
+    // Every param is checked before anything is computed, so a refused call changes nothing
+    let culling_param = bool_param(p, "backfaceCulling")?;
+    let fade_param = angle_fade_param(p)?;
+    let occlusion = bool_param(p, "occlusion")?.unwrap_or(true);
+
     if s.quick_mask.editing {
         return Err(EngineError::Other("leave the quick mask to project an image".into()));
     }
@@ -32,15 +75,9 @@ fn project(s: &mut Session, p: &Value) -> Result<Value> {
     let ts = s.ts();
     let (gbuf, mut canvas) = s.fill_canvas(ts)?;
     let b = &s.tool.brush;
-    let culling = boolp(p, "backfaceCulling").unwrap_or(b.backface_culling);
-    let mut fade = b.angle_fade;
-    if let Some([a, z]) = p.get("angleFade").and_then(Value::as_array).and_then(|v| Some([v.first()?.as_f64()?, v.get(1)?.as_f64()?]))
-        && a.is_finite()
-        && z.is_finite()
-    {
-        fade = (a.clamp(0.0, 90.0) as f32, z.clamp(0.0, 90.0) as f32);
-    }
-    let depth = if boolp(p, "occlusion").unwrap_or(true) { Some(s.eye_depth(viewport)) } else { None };
+    let culling = culling_param.unwrap_or(b.backface_culling);
+    let fade = fade_param.unwrap_or(b.angle_fade);
+    let depth = if occlusion { Some(s.eye_depth(viewport)) } else { None };
     let mesh = s.mesh.clone();
     let bvh = s.bvh.clone();
     let eye = s.camera.eye();
