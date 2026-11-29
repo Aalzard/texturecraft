@@ -9,7 +9,10 @@ use texturecraft_ui_egui::state::{ImageExport, Mode};
 /// A Rendering mode harness on the sample project with the given Export image settings.
 fn rendering(settings: ImageExport) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.run_steps(4);
     h.state_mut().ui.prefs.image_export = settings;
     h.state_mut().ui.mode = Mode::Rendering;

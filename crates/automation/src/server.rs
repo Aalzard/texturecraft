@@ -569,7 +569,9 @@ impl TexturecraftMcp {
         image_result(self.call("render", params(&p)).await, &note, false)
     }
 
-    #[tool(description = "Bridge mode: PNG of the live app's 3D or 2D viewport. With width/height, a preset or a render scale         (1, 2, 4) the app renders the view again at that size (up to 4096 px a side; an over-limit size is an error).")]
+    #[tool(
+        description = "Bridge mode: PNG of the live app's 3D or 2D viewport. With width/height, a preset or a render scale (1, 2, 4) the app renders the view again at that size (up to 4096 px a side; an over-limit size is an error)."
+    )]
     async fn viewport_screenshot(&self, Parameters(p): Parameters<ScreenshotParams>) -> Result<CallToolResult, McpError> {
         image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", screenshot_refit(&p))
     }
