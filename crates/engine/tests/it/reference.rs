@@ -326,3 +326,20 @@ fn a_new_embedded_copy_never_overwrites_a_resource_of_the_same_name() {
     assert!(s.reference_image(id).is_some());
     assert_eq!(s.doc.resources.len(), 2);
 }
+
+/// Decoded references share one memory budget: past it a reference keeps its place in the project
+/// with an error status instead of growing the session without bound.
+#[test]
+fn decoded_references_are_held_to_a_memory_budget() {
+    let mut s = session();
+    let a = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let b = s.add_reference_bytes("b.png", two_tone()).unwrap();
+    // Each image is 4 x 2 x 4 = 32 bytes: a budget of 40 holds one
+    s.references.clear();
+    s.sync_references_within(40);
+    assert!(s.reference_image(a).is_some());
+    assert!(s.reference_image(b).is_none());
+    let message = s.reference_error(b).map(|e| e.message().to_string()).unwrap_or_default();
+    assert!(message.contains("budget"), "{message}");
+    assert_eq!(s.doc.project.references.len(), 2, "the project keeps both");
+}

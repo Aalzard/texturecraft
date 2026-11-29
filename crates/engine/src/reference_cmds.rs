@@ -63,6 +63,10 @@ pub fn specs() -> Vec<CommandSpec> {
 pub const MAX_TEXELS: u64 = 1 << 25;
 /// Largest reference file.
 pub const MAX_BYTES: usize = 256 << 20;
+/// Most decoded pixel bytes the references of a session hold together (1 GiB): one image of the
+/// largest size is 128 MiB, so 64 of them would otherwise take 8 GiB. A reference over the budget
+/// stays in the project with an error status; remove another one to make room.
+pub const MAX_CACHED_BYTES: usize = 1 << 30;
 /// Resource name prefix given to new embedded copies. Only a name of the project's own
 /// references makes a resource an embedded copy (see [`is_embedded_copy`]), never the prefix,
 /// so an image the user imported as `reference.png` stays an ordinary asset.
@@ -355,11 +359,26 @@ impl Session {
     /// Load the references that are not loaded yet and forget removed ones (after load, undo,
     /// redo, add, remove).
     pub fn sync_references(&mut self) {
+        self.sync_references_within(MAX_CACHED_BYTES);
+    }
+
+    /// The decoded pixel bytes of every loaded reference.
+    fn cached_reference_bytes(&self) -> usize {
+        self.references.values().filter_map(|e| e.state.as_ref().ok()).map(|image| image.rgba.len()).fold(0, usize::saturating_add)
+    }
+
+    /// [`Session::sync_references`] with the decoded images held to `budget` bytes together.
+    pub fn sync_references_within(&mut self, budget: usize) {
         let ids: Vec<u64> = self.doc.project.references.iter().map(|r| r.id).collect();
         self.references.retain(|id, _| ids.contains(id));
         let missing: Vec<Reference> = self.doc.project.references.iter().filter(|r| !self.references.contains_key(&r.id)).cloned().collect();
         for r in missing {
-            let entry = self.load_reference(&r);
+            let mut entry = self.load_reference(&r);
+            if let Ok(image) = &entry.state
+                && self.cached_reference_bytes().saturating_add(image.rgba.len()) > budget
+            {
+                entry.state = Err(RefError::Invalid(format!("over the {} MB budget for reference images; remove another one first", budget >> 20)));
+            }
             // A link that is only not followed yet (a headless session, or before the app opens the
             // project from disk) is not a failure: the status says so, the Log stays quiet
             let followed = self.read_linked_files || matches!(r.source, ReferenceSource::Embedded { .. });
@@ -408,6 +427,9 @@ impl Session {
             return Err(bad(cmd, format!("a project holds at most {MAX_REFERENCES} reference images")));
         }
         let image = RefImage::from_bytes(&bytes).map_err(|e| bad(cmd, format!("{file_name}: {e}")))?;
+        if self.cached_reference_bytes().saturating_add(image.rgba.len()) > MAX_CACHED_BYTES {
+            return Err(bad(cmd, format!("{file_name}: the reference images already hold {} MB; remove one first", MAX_CACHED_BYTES >> 20)));
+        }
         let leaf = std::path::Path::new(file_name).file_name().and_then(|n| n.to_str()).unwrap_or("reference");
         let id = self.edit("Add reference", |s| {
             let id = s.doc.project.alloc_id().0;
