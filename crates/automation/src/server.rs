@@ -330,6 +330,13 @@ fn image_result(r: Result<Value, AutomationError>, note: &str, refit: bool) -> R
     })
 }
 
+/// Whether a `viewport_screenshot` reply is shrunk to [`MAX_PNG_SIDE`]: only the view as shown is.
+/// A request that names a size, preset or scale gets exactly that size, or the app's error when
+/// it is over the limit (the control protocol: never a silent downscale).
+fn screenshot_refit(p: &ScreenshotParams) -> bool {
+    p.width.is_none() && p.height.is_none() && p.preset.is_none() && p.scale.is_none()
+}
+
 fn params<T: Serialize>(p: &T) -> Value {
     serde_json::to_value(p).unwrap_or(Value::Null)
 }
@@ -559,7 +566,7 @@ impl TexturecraftMcp {
 
     #[tool(description = "Bridge mode: PNG of the live app's 3D or 2D viewport. With width/height, a preset or a render scale         (1, 2, 4) the app renders the view again at that size (up to 4096 px a side; an over-limit size is an error).")]
     async fn viewport_screenshot(&self, Parameters(p): Parameters<ScreenshotParams>) -> Result<CallToolResult, McpError> {
-        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", true)
+        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", screenshot_refit(&p))
     }
 
     #[tool(description = "Bridge mode: PNG of the whole app window (downscaled to 2048 px a side at most).")]
@@ -606,6 +613,21 @@ mod tests {
         })
         .await;
         assert!(mcp.call("session.inspect", json!({})).await.is_ok());
+    }
+
+    /// A sized screenshot is not shrunk behind the caller's back; the unsized view still is.
+    #[test]
+    fn a_sized_screenshot_is_not_refitted() {
+        assert!(screenshot_refit(&ScreenshotParams::default()));
+        assert!(screenshot_refit(&ScreenshotParams { view: Some("2d".into()), ..ScreenshotParams::default() }));
+        for p in [
+            ScreenshotParams { width: Some(4096), ..ScreenshotParams::default() },
+            ScreenshotParams { height: Some(3000), ..ScreenshotParams::default() },
+            ScreenshotParams { preset: Some("4k".into()), ..ScreenshotParams::default() },
+            ScreenshotParams { scale: Some(2), ..ScreenshotParams::default() },
+        ] {
+            assert!(!screenshot_refit(&p), "{p:?}");
+        }
     }
 
     #[test]
