@@ -1194,6 +1194,27 @@ mod tests {
         assert!(clear.chunks(4).any(|p| p[3] > 0 && p[3] < 255), "antialiased edges get partial alpha");
     }
 
+    /// Straight alpha: an edge pixel's color is the mesh's own, never blended with the backdrop
+    /// or the environment, so the same render over a red or a blue backdrop (or the environment)
+    /// gives the same transparent bytes, while the opaque renders differ on those pixels.
+    #[test]
+    fn a_partial_alpha_pixel_keeps_only_the_mesh_color() {
+        let s = scene("Studio Soft");
+        let mut tr = Tracer::new(48, 32);
+        for _ in 0..4 {
+            tr.pass(&s, &camera(), &TraceSettings::default());
+        }
+        let over = |background: [[f32; 3]; 2], env_opacity: f32| TraceDisplay { exposure: 1.0, aces: true, env_opacity, denoise: true, background };
+        let (red, blue) = (over([[1.0, 0.0, 0.0]; 2], 0.0), over([[0.0, 0.0, 1.0]; 2], 1.0));
+        let clear = tr.rgba8_transparent(&red);
+        assert_eq!(clear, tr.rgba8_transparent(&blue), "the backdrop and the environment never reach a transparent render");
+        let (solid_red, solid_blue) = (tr.rgba8(&red), tr.rgba8(&blue));
+        let edges: Vec<usize> = clear.chunks(4).enumerate().filter(|(_, p)| p[3] > 0 && p[3] < 255).map(|(i, _)| i).collect();
+        assert!(!edges.is_empty(), "the sphere has antialiased edges");
+        let blended = edges.iter().filter(|&&i| solid_red.get(i * 4..i * 4 + 3) != solid_blue.get(i * 4..i * 4 + 3)).count();
+        assert!(blended * 2 > edges.len(), "the opaque edges show the backdrop they are blended over ({blended} of {})", edges.len());
+    }
+
     #[test]
     fn the_cpu_tracer_turns_the_environment_with_the_camera_when_aligned_to_it() {
         // The environment shows as the background, so the whole image follows its turn
