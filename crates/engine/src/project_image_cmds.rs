@@ -67,6 +67,8 @@ fn project(s: &mut Session, p: &Value) -> Result<Value> {
     let fade_param = angle_fade_param(p)?;
     let occlusion = bool_param(p, "occlusion")?.unwrap_or(true);
 
+    // Like strokes and fills, nothing is painted while a bake preview shows the baked maps
+    s.refuse_while_baking()?;
     if s.quick_mask.editing {
         return Err(EngineError::Other("leave the quick mask to project an image".into()));
     }

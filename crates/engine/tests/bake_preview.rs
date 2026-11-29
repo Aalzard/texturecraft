@@ -322,6 +322,27 @@ fn a_resized_partial_streamed_bake_keeps_unchecked_maps() {
     assert_eq!(session.doc.baked, before);
 }
 
+/// Project whole image is refused while a bake shows, like strokes and fills, and records no step
+#[test]
+fn projecting_the_stencil_is_refused_while_a_bake_shows() {
+    let mut session = session();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let name = session.import_resource_bytes("red.png", png).unwrap();
+    execute(&mut session, "layer.add.paint", &Value::Null).unwrap();
+    execute(&mut session, "tool.stencil", &json!({"image": name, "scale": 1.0})).unwrap();
+    session.update();
+    session.bake_preview_begin(vec![(0, order(&session))]);
+    let before = session.history_labels();
+
+    let error = execute(&mut session, "tool.stencil.project", &Value::Null).unwrap_err().to_string();
+
+    assert_eq!(error, texturecraft_engine::bake_preview::PAINTING_PAUSED);
+    assert_eq!(session.history_labels(), before, "a refused projection records no step");
+    session.bake_preview_end();
+    execute(&mut session, "tool.stencil.project", &Value::Null).unwrap();
+}
+
 #[test]
 fn box_fills_are_refused_while_a_bake_shows() {
     let mut session = session();
