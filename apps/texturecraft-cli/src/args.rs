@@ -49,6 +49,10 @@ pub(crate) enum Command {
     /// --camera looks through a camera saved in the project (camera.add); --samples path traces it
     /// instead (Rendering mode), on the GPU when it has compute shaders, else (or with --cpu) on
     /// the CPU (no GPU needed).
+    ///
+    /// The size defaults to the viewport's: --size, --preset, or one of --width and --height (the
+    /// other edge keeps the aspect ratio) choose another, and --scale multiplies it, up to 4096
+    /// pixels a side and the GPU's texture limit. A larger size is an error, never a smaller image.
     #[command(after_help = INPUTS)]
     Render(RenderArgs),
     /// A new project from a mesh or a built-in mesh
@@ -161,8 +165,24 @@ pub(crate) struct RenderArgs {
     #[arg(value_name = "OUT.PNG")]
     pub(crate) output: PathBuf,
     /// Image size
-    #[arg(long, value_name = "WxH")]
+    #[arg(long, value_name = "WxH", conflicts_with_all = ["width", "height", "preset"])]
     pub(crate) size: Option<Dimensions>,
+    /// Image width in pixels; the height follows the aspect ratio of the preset or the viewport
+    #[arg(long, value_name = "PX", value_parser = positive)]
+    pub(crate) width: Option<u32>,
+    /// Image height in pixels; the width follows the aspect ratio of the preset or the viewport
+    #[arg(long, value_name = "PX", value_parser = positive)]
+    pub(crate) height: Option<u32>,
+    /// A named size (--width or --height replaces one of its edges)
+    #[arg(long, value_name = "NAME", value_parser = ["hd", "qhd", "4k", "square-1k", "square-2k"])]
+    pub(crate) preset: Option<String>,
+    /// Render multiplier per side, applied after the size is chosen
+    #[arg(long, value_name = "N", value_parser = ["1", "2", "4"])]
+    pub(crate) scale: Option<String>,
+    /// Leave the backdrop out: only the mesh, with its coverage as alpha (needs --samples; path
+    /// traced on the CPU)
+    #[arg(long, requires = "samples")]
+    pub(crate) transparent: bool,
     /// The viewport: 3D, or the UV view of the active texture set
     #[arg(long, value_name = "VIEW", value_parser = ["3d", "2d", "uv"])]
     pub(crate) view: Option<String>,

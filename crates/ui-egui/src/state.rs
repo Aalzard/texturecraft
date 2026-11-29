@@ -96,6 +96,9 @@ pub struct Windows {
     /// Browser File › Export Mesh: the download format choice.
     #[serde(default)]
     pub export_mesh: bool,
+    /// Export image: scene image resolution (the viewport top bar's camera button).
+    #[serde(default)]
+    pub image_export: bool,
     /// File › Export Mesh: the Mesh Export Options prompt before the file choice
     #[serde(skip)]
     pub mesh_export_options: Option<u64>,
@@ -205,6 +208,32 @@ pub struct Prefs {
     /// Settings > Preview options > Local cache directory (desktop). Empty or relative uses the
     /// app's default cache directory. Stored only until TextureCraft has a preview cache.
     pub local_cache_directory: String,
+    /// Scene image export and Rendering mode resolution (the Export image window).
+    pub image_export: ImageExport,
+    /// Viewport anti-aliasing (the top-bar AA toggle): new and opened projects take it as their
+    /// `display.msaa` and `display.taa`, so the choice carries across projects and restarts.
+    pub viewport_aa: bool,
+}
+
+/// Output resolution of scene images: Export image (real-time view) and Rendering mode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageExport {
+    /// A `texturecraft_render::output::PRESETS` id, or empty for the viewport's size.
+    pub preset: String,
+    /// Pixels; 0 = auto (from the preset or the viewport, keeping its aspect ratio).
+    pub width: u32,
+    pub height: u32,
+    /// Render multiplier per side: 1, 2 or 4.
+    pub scale: u32,
+    /// Transparent background (path-traced renders on the CPU only).
+    pub transparent: bool,
+}
+
+impl Default for ImageExport {
+    fn default() -> Self {
+        ImageExport { preset: String::new(), width: 0, height: 0, scale: 1, transparent: false }
+    }
 }
 
 /// The orbit speed the built-in navigation runs at.
@@ -242,6 +271,8 @@ impl Default for Prefs {
             save_preprocessed_scene_files: true,
             live_preview_baking: true,
             local_cache_directory: String::new(),
+            image_export: ImageExport::default(),
+            viewport_aa: true,
         }
     }
 }

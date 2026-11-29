@@ -33,6 +33,11 @@ impl Gpu {
         &self.h.adapter_name
     }
 
+    /// The largest render edge this device allows (its 2D texture limit).
+    pub fn max_side(&self) -> u32 {
+        self.h.device.limits().max_texture_dimension_2d
+    }
+
     /// Bring the GPU up to date with the session (mesh, texture sets, environment, dirty tiles).
     fn sync(&mut self, session: &mut Session) {
         session.update();
@@ -181,20 +186,23 @@ fn trace_inputs(s: &mut Session) -> (TraceScene, TraceDisplay) {
 }
 
 /// A progressive CPU path trace of the session's 3D view (the app's Rendering mode), finished
-/// after `samples` passes and denoised; RGBA8 (sRGB) pixels.
+/// after `samples` passes and denoised; RGBA8 (sRGB) pixels. `transparent` leaves out the
+/// backdrop: only the mesh, with its coverage as straight alpha.
 pub fn path_trace(
     s: &mut Session,
     size: [u32; 2],
     camera: texturecraft_engine::geom::OrbitCamera,
     samples: u32,
     settings: &TraceSettings,
+    transparent: bool,
 ) -> (u32, u32, Vec<u8>) {
     let (scene, display) = trace_inputs(s);
     let mut tracer = Tracer::new(size[0], size[1]);
     for _ in 0..samples {
         tracer.pass(&scene, &camera, settings);
     }
-    (tracer.width, tracer.height, tracer.rgba8(&display))
+    let rgba = if transparent { tracer.rgba8_transparent(&display) } else { tracer.rgba8(&display) };
+    (tracer.width, tracer.height, rgba)
 }
 
 /// How the viewport shades the session (the app's `viewport::shade`).
@@ -316,6 +324,40 @@ mod tests {
     }
 
     #[test]
+    fn msaa_off_renders_one_sample_per_pixel() {
+        let mesh = texturecraft_engine::geom::primitives::material_ball();
+        let mut session = Session::new_project("t", mesh, "builtin:material_ball", None, 256).unwrap();
+        session.doc.project.display.taa = false;
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let camera = session.camera;
+        let (_, _, smooth) = gpu.render(&mut session, ViewKind::Scene, [160, 120], camera).unwrap();
+        execute(&mut session, "display.set", &json!({"msaa": false})).unwrap();
+        let (_, _, hard) = gpu.render(&mut session, ViewKind::Scene, [160, 120], camera).unwrap();
+        assert_eq!(hard.len(), smooth.len());
+        assert_ne!(hard, smooth, "one sample per pixel changes the edges");
+        // Along the silhouette, multisampling blends the ball into the backdrop; one sample
+        // keeps hard steps, so fewer pixels sit between their neighbours' values.
+        let blended = |img: &[u8]| {
+            (1..159usize)
+                .flat_map(|x| (0..120usize).map(move |y| (x, y)))
+                .filter(|&(x, y)| {
+                    let l = |x: usize| img[(y * 160 + x) * 4] as i32;
+                    let (a, b, c) = (l(x - 1), l(x), l(x + 1));
+                    (a - c).abs() > 40 && (b - a).abs() > 8 && (b - c).abs() > 8
+                })
+                .count()
+        };
+        assert!(blended(&hard) < blended(&smooth), "hard {} smooth {}", blended(&hard), blended(&smooth));
+        // And back on: the same image as before.
+        execute(&mut session, "display.set", &json!({"msaa": true})).unwrap();
+        let (_, _, again) = gpu.render(&mut session, ViewKind::Scene, [160, 120], camera).unwrap();
+        assert_eq!(again, smooth, "switching back restores 4x MSAA");
+    }
+
+    #[test]
     fn gpu_path_trace_matches_the_cpu_on_the_material_ball() {
         let mesh = texturecraft_engine::geom::primitives::material_ball();
         let mut s = Session::new_project("t", mesh, "builtin:material_ball", None, 256).unwrap();
@@ -332,7 +374,7 @@ mod tests {
                 return;
             }
         };
-        let (_, _, c) = path_trace(&mut s, size, cam, 384, &settings);
+        let (_, _, c) = path_trace(&mut s, size, cam, 384, &settings, false);
         // Mean luminance per 8×8 block (8-bit levels) agrees.
         let lum = |img: &[u8], x: usize, y: usize| {
             let p = &img[(y * 64 + x) * 4..(y * 64 + x) * 4 + 3];

@@ -254,8 +254,13 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
     }
 }
 
-/// Temporal anti-aliasing and the viewport texture resolution (an app setting, not the project's)
+/// Multisample and temporal anti-aliasing, and the viewport texture resolution (an app setting, not the project's)
 fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) {
+    ui.checkbox(&mut display.msaa, tr("Multisample anti-aliasing (4×; off: one sample per pixel)"));
+    // The top-bar AA toggle (and its preference) follows the multisampling
+    if display.msaa != app.session.doc.project.display.msaa {
+        app.ui.prefs.viewport_aa = display.msaa;
+    }
     ui.checkbox(&mut display.taa, tr("Temporal anti-aliasing (refines the 3D view while it is still)"));
     ui.horizontal(|ui| {
         ui.label(tr("Texture resolution"));

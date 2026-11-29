@@ -54,6 +54,7 @@ pub const CATALOG: &[Item] = &[
     it("File", "Import Resources", "resource.import", None),
     it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
     it("File", "Export Mesh", "file.exportMesh", None),
+    it("File", "Export Image", "ui.imageExport", Some("Ctrl+Shift+P")),
     sep("File"),
     it("File", "Quit", "ui.quit", Some("Ctrl+Q")),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
@@ -94,6 +95,7 @@ pub const CATALOG: &[Item] = &[
     it("Viewport", "Display Previous Channel", "viewport.previousChannel", Some("Shift+C")),
     it("Viewport", "Display Next Mesh Map", "viewport.nextMeshMap", Some("B")),
     it("Viewport", "Display Previous Mesh Map", "viewport.previousMeshMap", Some("Shift+B")),
+    it("Viewport", "Anti-Aliasing", "ui.viewportAa", Some("Alt+A")),
     sep("Viewport"),
     it("Viewport", "Show Entire Mesh/Path", "viewport.frame", Some("F")),
     sep("Viewport"),
@@ -233,6 +235,8 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 
         // The mesh export options come first; their Export leads to the file choice
         "file.exportMesh" => app.ui.windows.mesh_export_options = Some(app.session.project_id),
+        "ui.imageExport" => app.ui.windows.image_export = true,
+        "ui.viewportAa" => app.toggle_viewport_aa(),
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         #[cfg(not(target_arch = "wasm32"))]
         "ui.projectConfig" => crate::project_config::open(app),

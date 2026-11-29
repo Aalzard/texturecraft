@@ -237,3 +237,38 @@ fn path_traced_render_needs_no_gpu() {
     assert_eq!(cli(&["render", "builtin:cube", p(&out), "--samples", "4", "--view", "2d"]).status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn render_resolution_scale_and_transparency() {
+    let d = tmp("resolution");
+    let out = d.join("ball.png");
+    // --scale multiplies the chosen size; one edge keeps the 1280x800 viewport's aspect ratio.
+    ok(&["render", "builtin:material_ball", p(&out), "--size", "40x24", "--scale", "2", "--samples", "1", "--cpu"]);
+    assert_eq!(image::open(&out).unwrap().to_rgba8().dimensions(), (80, 48));
+    ok(&["render", "builtin:material_ball", p(&out), "--width", "64", "--samples", "1", "--cpu"]);
+    assert_eq!(image::open(&out).unwrap().to_rgba8().dimensions(), (64, 40));
+    // A transparent background: clear corners, an opaque ball.
+    ok(&["render", "builtin:material_ball", p(&out), "--size", "96x64", "--samples", "4", "--transparent"]);
+    let img = image::open(&out).unwrap().to_rgba8();
+    assert_eq!(img.get_pixel(0, 0).0[3], 0, "the backdrop is gone");
+    assert_eq!(img.get_pixel(48, 28).0[3], 255, "the ball stays opaque");
+    // Clear errors, each naming its own cause. A size over the limit is a failed render (exit 1);
+    // the rest is refused before anything is rendered (usage error, exit 2).
+    for (bad, code, keyword) in [
+        (vec!["--scale", "3", "--samples", "1"], 2, "--scale"),
+        (vec!["--scale", "2x", "--samples", "1"], 2, "--scale"),
+        (vec!["--size", "2048x2048", "--scale", "4", "--samples", "1"], 1, "export limit"),
+        (vec!["--preset", "huge", "--samples", "1"], 2, "--preset"),
+        (vec!["--transparent"], 2, "--samples"),
+        (vec!["--size", "64x64", "--width", "32", "--samples", "1"], 2, "--width"),
+        (vec!["--size", "64x64", "--preset", "hd", "--samples", "1"], 2, "--preset"),
+    ] {
+        let mut args = vec!["render", "builtin:cube", p(&out)];
+        args.extend(bad.iter().copied());
+        let o = cli(&args);
+        assert_eq!(o.status.code(), Some(code), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(keyword), "{args:?}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

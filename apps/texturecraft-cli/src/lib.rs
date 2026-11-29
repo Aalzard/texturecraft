@@ -268,13 +268,17 @@ fn export(a: &ExportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<()
 fn render(a: &RenderArgs, err: &mut dyn Write) -> Result<(), CliError> {
     let options = RenderOptions {
         view: a.view.clone(),
-        width: a.size.map(|s| s.width),
-        height: a.size.map(|s| s.height),
+        width: a.size.map(|s| s.width).or(a.width),
+        height: a.size.map(|s| s.height).or(a.height),
         yaw: a.yaw,
         pitch: a.pitch,
         samples: a.samples,
         bounces: a.bounces,
         cpu: a.cpu,
+        preset: a.preset.clone(),
+        // clap only lets 1, 2 and 4 through
+        scale: a.scale.as_deref().and_then(|scale| scale.parse().ok()),
+        transparent: a.transparent,
     };
     let mut h = open(&a.input, None)?;
     if let Some(name) = &a.camera {
