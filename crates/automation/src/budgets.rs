@@ -11,7 +11,7 @@ pub const MAX_PNG_BYTES: usize = 5 << 20;
 /// Largest render or screenshot edge returned to a client; larger screenshots are downscaled.
 pub const MAX_PNG_SIDE: u32 = 2048;
 /// Largest render edge for local CLI renders.
-pub const MAX_LOCAL_RENDER_SIDE: u32 = 4096;
+pub const MAX_LOCAL_RENDER_SIDE: u32 = texturecraft_render::output::MAX_EXPORT_SIDE;
 /// Largest reply line read from the app (full-window screenshots are big).
 pub const MAX_BRIDGE_REPLY_BYTES: usize = 64 << 20;
 

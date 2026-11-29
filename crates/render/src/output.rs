@@ -11,6 +11,10 @@ use std::fmt;
 pub const SCALES: [u32; 3] = [1, 2, 4];
 /// Smallest edge of an output image.
 pub const MIN_SIDE: u32 = 16;
+/// Largest edge of an exported image on a local machine (the desktop app and the trusted CLI):
+/// 4096 px, the size of the biggest texture set the app works with, so one export never asks the
+/// GPU for more than a full-size view. The GPU's own texture limit applies on top of it.
+pub const MAX_EXPORT_SIDE: u32 = 4096;
 
 /// A named output size (landscape or square; no trademarks, just common sizes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +59,7 @@ pub enum SizeError {
 }
 
 impl fmt::Display for SizeError {
+    /// The message names what to change: the preset ids, the scale choices, or the size and the limit it is over.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SizeError::UnknownPreset(id) => {
@@ -114,10 +119,12 @@ mod tests {
 
     const VIEW: [f32; 2] = [1280.0, 800.0];
 
+    /// Resolve `req` against the 1280 x 800 test viewport.
     fn go(req: SizeRequest, max: u32) -> Result<[u32; 2], SizeError> {
         resolve(VIEW, &req, max, "export limit")
     }
 
+    /// No request is the viewport's size, and one edge keeps its aspect ratio.
     #[test]
     fn defaults_to_the_viewport_and_keeps_its_aspect() {
         assert_eq!(go(SizeRequest::default(), 4096), Ok([1280, 800]));
@@ -126,6 +133,7 @@ mod tests {
         assert_eq!(go(SizeRequest { width: Some(300), height: Some(300), ..Default::default() }, 4096), Ok([300, 300]));
     }
 
+    /// The render multiplier applies to the viewport, a preset and explicit edges.
     #[test]
     fn the_multiplier_scales_every_source() {
         for (scale, w, h) in [(1, 1280, 800), (2, 2560, 1600), (4, 5120, 3200)] {
@@ -135,6 +143,7 @@ mod tests {
         assert_eq!(go(SizeRequest { width: Some(100), height: Some(50), scale: Some(4), ..Default::default() }, 8192), Ok([400, 200]));
     }
 
+    /// Presets resolve by id in any case; an explicit edge replaces the preset's; unknown ids are errors.
     #[test]
     fn presets_resolve_and_explicit_edges_override() {
         assert_eq!(go(SizeRequest { preset: Some("4K".into()), ..Default::default() }, 8192), Ok([3840, 2160]));
@@ -143,6 +152,7 @@ mod tests {
         assert!(PRESETS.iter().all(|p| p.width >= MIN_SIDE && p.height >= MIN_SIDE));
     }
 
+    /// Over the limit is an error naming the size and the limit, never a smaller size.
     #[test]
     fn over_the_cap_is_a_clear_error() {
         let e = go(SizeRequest { scale: Some(4), ..Default::default() }, 4096).unwrap_err();
@@ -153,6 +163,7 @@ mod tests {
         assert!(go(SizeRequest { scale: Some(2), ..Default::default() }, 2560).is_ok());
     }
 
+    /// Huge, zero and non-finite inputs give errors or a valid size, never a panic or an overflow.
     #[test]
     fn hostile_numbers_are_errors_not_panics() {
         assert_eq!(go(SizeRequest { scale: Some(3), ..Default::default() }, 4096), Err(SizeError::BadScale(3)));
