@@ -261,9 +261,18 @@ fn render_size(rect: Rect) -> (u32, u32) {
     ((rect.width() * scale).max(16.0) as u32, (rect.height() * scale).max(16.0) as u32)
 }
 
+/// Why Rendering mode cannot render at the Export image size in the view `rect`, if it cannot:
+/// the size is under the minimum or over the export or GPU texture limit. [`show`] then draws
+/// this message instead of a render at some other size, and nothing is traced or saved.
+pub(crate) fn size_error(app: &TextureCraftApp, rect: Rect) -> Option<String> {
+    let (max_side, limit) = crate::image_export::gpu_limit(app);
+    let base = render_size(rect);
+    crate::image_export::resolve(&app.ui.prefs.image_export, [base.0, base.1], max_side, limit).err()
+}
+
 /// The render's resolution: the Export image settings (size, preset, render scale) applied to
-/// the view's `base` size, within `max_side`. A request that cannot be met (shown as an error
-/// in the Export image window) renders at the base size instead.
+/// the view's `base` size, within `max_side`. [`show`] has already refused a request that cannot
+/// be met (see [`size_error`]); the base size here only keeps the arithmetic total.
 fn output_size(app: &TextureCraftApp, base: (u32, u32), max_side: u32) -> (u32, u32) {
     match crate::image_export::resolve(&app.ui.prefs.image_export, [base.0, base.1], max_side.min(crate::image_export::MAX_SIDE), "export limit") {
         Ok([w, h]) => (w, h),
@@ -406,6 +415,20 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
 
 /// Draw Rendering mode over the 3D view in `rect` (navigation is handled by the 3D view).
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
+    if let Some(error) = size_error(app, rect) {
+        // The settings cannot be met: say so, and keep no render of another size to save
+        drop_gpu(app);
+        app.render.job = None;
+        app.render.texture = None;
+        app.render.shown = None;
+        let tokens = Tokens::get(ui.ctx());
+        ui.painter_at(rect).rect_filled(rect, 0.0, tokens.viewport);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(error).color(tokens.danger)));
+        });
+        overlay(app, ui, rect, false);
+        return;
+    }
     // The GPU tracer always resolves over the backdrop: transparent renders trace on the CPU.
     let on_gpu = !app.ui.render.cpu && !app.ui.prefs.image_export.transparent && show_gpu(app, ui, rect);
     if !on_gpu {
