@@ -17,6 +17,8 @@ pub const HEADLESS: &[(&str, &str, &str, &str)] = &[
     ("ui.newProject", "partial", "window", "the dialog is desktop-only; `project.new` creates the project"),
     ("ui.saveAsTemplate", "partial", "window", "the dialog is desktop-only; `project.template.save` saves it"),
     ("ui.export", "partial", "window", "the dialog is desktop-only; `file.exportTextures` exports"),
+    ("ui.imageExport", "partial", "window", "the dialog is desktop-only; `texturecraft-cli render` and the `render` method take the same size options"),
+    ("ui.viewportAa", "partial", "window", "the toggle is desktop-only; `display.set {msaa, taa}` sets the same settings"),
     ("ui.saveReduced", "no", "engine-gap", "a smaller save could be a command"),
     ("ui.projectConfig", "partial", "window", "the dialog is desktop-only; `project.rename` sets the project name"),
     ("ui.recent.clear", "no", "window", "the desktop recent-projects list"),
