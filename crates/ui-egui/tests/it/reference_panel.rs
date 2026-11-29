@@ -26,6 +26,7 @@ fn picture() -> Vec<u8> {
     out
 }
 
+/// Move to `pos` and click there with the primary button.
 fn click(h: &mut Harness<'_, TextureCraftApp>, pos: egui::Pos2) {
     h.hover_at(pos);
     h.run_steps(1);
@@ -35,15 +36,20 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, pos: egui::Pos2) {
     }
 }
 
+/// The app on a sphere project with one reference, the Reference panel focused, and its id.
 fn app_with_reference() -> (Harness<'static, TextureCraftApp>, u64) {
     let mut session = Session::new_project("t", texturecraft_engine::geom::primitives::builtin("sphere").unwrap(), "builtin:sphere", None, 256).unwrap();
     let id = session.add_reference_bytes("picture.png", picture()).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(5);
     (h, id)
 }
 
+/// A click on the image picks its colour for the brush.
 #[test]
 fn a_click_on_the_image_picks_its_colour_for_the_brush() {
     let (mut h, id) = app_with_reference();
@@ -62,6 +68,7 @@ fn a_click_on_the_image_picks_its_colour_for_the_brush() {
     assert!((grey - 0.2158).abs() < 1e-3, "{grey}");
 }
 
+/// The panel and overlay draw with every kind of reference.
 #[test]
 fn the_panel_and_overlay_draw_with_every_kind_of_reference() {
     let (mut h, id) = app_with_reference();
@@ -86,6 +93,7 @@ fn the_panel_and_overlay_draw_with_every_kind_of_reference() {
     assert_eq!(h.state().session.doc.project.references.len(), 1);
 }
 
+/// Writes a picture of the window with the panel and the overlay (see the module docs; needs a GPU).
 #[test]
 #[ignore]
 fn reference_snapshot() {

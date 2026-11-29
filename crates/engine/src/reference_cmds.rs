@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use texturecraft_core::{MAX_REFERENCES, Reference, ReferenceSource};
+use texturecraft_core::{MAX_REFERENCE_NAME_CHARS, MAX_REFERENCES, OVERLAY_CENTER_RANGE, OVERLAY_SCALE_RANGE, Reference, ReferenceSource};
 use texturecraft_texel::{linear_to_srgb, srgb_to_linear};
 
 use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp, u64p};
 use crate::{EngineError, Result, Session, cmd};
 
+/// The `reference.*` commands: add, remove, list, set, overlay, pick and reload.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -99,11 +100,13 @@ pub struct RefView {
 }
 
 impl RefView {
+    /// The view options of reference `r`.
     pub fn of(r: &Reference) -> RefView {
         RefView { flip_h: r.flip_h, flip_v: r.flip_v, grayscale: r.grayscale }
     }
 }
 
+/// A 0..1 value as a rounded 8-bit one (out of range values are clamped).
 fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
@@ -217,11 +220,13 @@ pub enum RefError {
 }
 
 impl RefError {
+    /// What went wrong, for the panel and the Log.
     pub fn message(&self) -> &str {
         match self {
             RefError::Missing(m) | RefError::Invalid(m) => m,
         }
     }
+    /// The `status` the commands report: `missing` or `invalid`.
     fn status(&self) -> &'static str {
         match self {
             RefError::Missing(_) => "missing",
@@ -230,6 +235,7 @@ impl RefError {
     }
 }
 
+/// The loaded references of a session, by reference id.
 pub type RefCache = BTreeMap<u64, RefEntry>;
 
 // ---------- paths ----------
@@ -319,6 +325,7 @@ impl Session {
         self.references.get(&id).and_then(|e| e.state.as_ref().err())
     }
 
+    /// Read and decode reference `r` from its embedded copy or its linked file.
     fn load_reference(&self, r: &Reference) -> RefEntry {
         match &r.source {
             ReferenceSource::Embedded { resource } => {
@@ -332,6 +339,7 @@ impl Session {
         }
     }
 
+    /// Load linked.
     #[cfg(not(target_arch = "wasm32"))]
     fn load_linked(&self, stored: &str) -> RefEntry {
         if !self.read_linked_files {
@@ -351,6 +359,7 @@ impl Session {
         RefEntry { state, resolved: Some(abs) }
     }
 
+    /// Load linked.
     #[cfg(target_arch = "wasm32")]
     fn load_linked(&self, stored: &str) -> RefEntry {
         RefEntry { state: Err(RefError::Missing(format!("{stored}: linked files can't be read in the browser"))), resolved: None }
@@ -389,6 +398,7 @@ impl Session {
         }
     }
 
+    /// The position of the reference named by `p.id`, or an error for command `cmd`.
     fn reference_index(&self, cmd: &str, p: &Value) -> Result<usize> {
         let id = u64p(p, "id").ok_or_else(|| bad(cmd, "`id` is required"))?;
         self.doc.project.references.iter().position(|r| r.id == id).ok_or_else(|| bad(cmd, format!("no reference {id}")))
@@ -422,6 +432,7 @@ impl Session {
         self.add_reference_from("reference.add", path, bytes, link)
     }
 
+    /// Decode `bytes` and add them as a reference (one undo step): linked at `link` when given, else embedded.
     fn add_reference_from(&mut self, cmd: &str, file_name: &str, bytes: Vec<u8>, link: Option<String>) -> Result<u64> {
         if self.doc.project.references.len() >= MAX_REFERENCES {
             return Err(bad(cmd, format!("a project holds at most {MAX_REFERENCES} reference images")));
@@ -491,6 +502,7 @@ impl Session {
 
 // ---------- commands ----------
 
+/// Whether `p.storage` asks for a linked reference (an unknown value is an error).
 fn storage_linked(p: &Value) -> Result<bool> {
     match strp(p, "storage") {
         None | Some("embedded") => Ok(false),
@@ -499,6 +511,7 @@ fn storage_linked(p: &Value) -> Result<bool> {
     }
 }
 
+/// `reference.add`: from a file path or an imported resource.
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let linked = storage_linked(p)?;
     let id = if let Some(resource) = strp(p, "resource") {
@@ -513,7 +526,7 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("reference.add", "`path` or `resource` is required"));
     };
     if let Some(name) = strp(p, "name").filter(|n| !n.trim().is_empty()) {
-        let name = name.trim().chars().take(120).collect::<String>();
+        let name = name.trim().chars().take(MAX_REFERENCE_NAME_CHARS).collect::<String>();
         s.edit("Rename reference", |s| {
             if let Some(r) = s.doc.project.references.iter_mut().find(|r| r.id == id) {
                 r.name = name;
@@ -524,16 +537,19 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(entry_json(s, id))
 }
 
+/// Add path.
 #[cfg(not(target_arch = "wasm32"))]
 fn add_path(s: &mut Session, path: &str, linked: bool) -> Result<u64> {
     s.add_reference_file(path, linked)
 }
 
+/// Add path.
 #[cfg(target_arch = "wasm32")]
 fn add_path(_: &mut Session, _: &str, _: bool) -> Result<u64> {
     Err(EngineError::Other("file paths are not available in the browser; drop or paste the image instead".into()))
 }
 
+/// `reference.remove`: drops the reference, its embedded copy and its pin.
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let i = s.reference_index("reference.remove", p)?;
     s.edit("Remove reference", |s| {
@@ -550,12 +566,13 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Null)
 }
 
+/// `reference.set`: the name, flips and grayscale of one reference.
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let i = s.reference_index("reference.set", p)?;
     s.edit("Edit reference", |s| {
         let r = s.doc.project.references.get_mut(i).ok_or_else(|| EngineError::Other("reference vanished".into()))?;
         if let Some(name) = strp(p, "name").filter(|n| !n.trim().is_empty()) {
-            r.name = name.trim().chars().take(120).collect();
+            r.name = name.trim().chars().take(MAX_REFERENCE_NAME_CHARS).collect();
         }
         if let Some(v) = boolp(p, "flipH") {
             r.flip_h = v;
@@ -572,6 +589,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(entry_json(s, id))
 }
 
+/// `reference.overlay`: pins a reference over the 3D view, or edits the pin (values are clamped).
 fn overlay(s: &mut Session, p: &Value) -> Result<Value> {
     let pinned = match p.get("reference") {
         None => None,
@@ -594,19 +612,20 @@ fn overlay(s: &mut Session, p: &Value) -> Result<Value> {
             o.opacity = v.clamp(0.0, 1.0);
         }
         if let Some(v) = x {
-            o.center[0] = v.clamp(-1.0, 2.0);
+            o.center[0] = v.clamp(*OVERLAY_CENTER_RANGE.start(), *OVERLAY_CENTER_RANGE.end());
         }
         if let Some(v) = y {
-            o.center[1] = v.clamp(-1.0, 2.0);
+            o.center[1] = v.clamp(*OVERLAY_CENTER_RANGE.start(), *OVERLAY_CENTER_RANGE.end());
         }
         if let Some(v) = scale {
-            o.scale = v.clamp(0.02, 8.0);
+            o.scale = v.clamp(*OVERLAY_SCALE_RANGE.start(), *OVERLAY_SCALE_RANGE.end());
         }
         Ok(())
     })?;
     Ok(json!(s.doc.project.reference_overlay))
 }
 
+/// `reference.pick`: the colour at a point of the image as shown, optionally made the brush colour.
 fn pick(s: &mut Session, p: &Value) -> Result<Value> {
     let i = s.reference_index("reference.pick", p)?;
     let r = s.doc.project.references.get(i).ok_or_else(|| bad("reference.pick", "reference vanished"))?.clone();
@@ -638,6 +657,7 @@ pub fn hex(linear: [f32; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c(linear[0]), c(linear[1]), c(linear[2]))
 }
 
+/// `reference.reload`: reads one or every linked file again.
 fn reload(s: &mut Session, p: &Value) -> Result<Value> {
     match u64p(p, "id") {
         Some(id) => {
@@ -652,6 +672,7 @@ fn reload(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(list(s))
 }
 
+/// One reference as `reference.list` reports it (`null` for an unknown id).
 fn entry_json(s: &Session, id: u64) -> Value {
     let Some(r) = s.doc.project.references.iter().find(|r| r.id == id) else { return Value::Null };
     let mut v = json!({
@@ -681,6 +702,7 @@ fn entry_json(s: &Session, id: u64) -> Value {
     v
 }
 
+/// Every reference and the overlay, as `reference.list` and `session.inspect` report them.
 pub fn list(s: &Session) -> Value {
     json!({
         "references": s.doc.project.references.iter().map(|r| entry_json(s, r.id)).collect::<Vec<_>>(),
@@ -693,6 +715,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// A `w` x `h` PNG whose pixel at (x, y) is `f(x, y)`.
     fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
         let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y)));
         let mut out = Vec::new();
@@ -700,6 +723,7 @@ mod tests {
         out
     }
 
+    /// Picking decodes srgb to linear.
     #[test]
     fn picking_decodes_srgb_to_linear() {
         let img = RefImage::from_bytes(&png(2, 1, |x, _| if x == 0 { [128, 128, 128, 255] } else { [255, 0, 0, 255] })).unwrap();
@@ -714,6 +738,7 @@ mod tests {
         assert_eq!(flipped, red);
     }
 
+    /// Averaging happens in linear light.
     #[test]
     fn averaging_happens_in_linear_light() {
         let img = RefImage::from_bytes(&png(2, 2, |x, y| if (x + y) % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] })).unwrap();
@@ -723,6 +748,7 @@ mod tests {
         assert_eq!(hex(mean), "#bcbcbc");
     }
 
+    /// Grayscale picks luminance and transparent pixels pick nothing.
     #[test]
     fn grayscale_picks_luminance_and_transparent_pixels_pick_nothing() {
         let img = RefImage::from_bytes(&png(2, 1, |x, _| if x == 0 { [0, 255, 0, 255] } else { [9, 9, 9, 0] })).unwrap();
@@ -739,6 +765,7 @@ mod tests {
         assert!(img.pick(-5.0, 9.0, f32::NAN, RefView::default()).is_some());
     }
 
+    /// Display copies are bounded and gray.
     #[test]
     fn display_copies_are_bounded_and_gray() {
         let img = RefImage::from_bytes(&png(8, 4, |_, _| [255, 0, 0, 255])).unwrap();
@@ -748,6 +775,7 @@ mod tests {
         assert!(gray.chunks(4).all(|p| p[0] == p[1] && p[1] == p[2] && p[0] > 0 && p[3] == 255));
     }
 
+    /// Corrupt images are errors not panics.
     #[test]
     fn corrupt_images_are_errors_not_panics() {
         let good = png(4, 4, |_, _| [1, 2, 3, 255]);
@@ -769,6 +797,7 @@ mod tests {
         assert!(RefImage::from_bytes(&huge).is_err());
     }
 
+    /// Relative paths walk up and down.
     #[test]
     fn relative_paths_walk_up_and_down() {
         let rel = |from: &str, to: &str| relative_path(Path::new(from), Path::new(to));

@@ -7,10 +7,12 @@ use texturecraft_engine::core::{Channel, Project};
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
 
+/// A project on a plane with no references.
 fn session() -> Session {
     Session::new_project("t", primitives::builtin("plane").unwrap(), "builtin:plane", None, 128).unwrap()
 }
 
+/// A `w` x `h` PNG whose pixel at (x, y) is `f(x, y)`.
 fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y)));
     let mut out = Vec::new();
@@ -23,6 +25,7 @@ fn two_tone() -> Vec<u8> {
     png(4, 2, |x, _| if x < 2 { [255, 0, 0, 255] } else { [128, 128, 128, 255] })
 }
 
+/// A fresh scratch folder for one test.
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tc_reference_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -30,10 +33,12 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// The references `reference.list` reports.
 fn list(s: &mut Session) -> Vec<Value> {
     execute(s, "reference.list", &Value::Null).unwrap()["references"].as_array().unwrap().clone()
 }
 
+/// Embedded references round trip with the project.
 #[test]
 fn embedded_references_round_trip_with_the_project() {
     let mut s = session();
@@ -60,6 +65,7 @@ fn embedded_references_round_trip_with_the_project() {
     assert!(execute(&mut back, "resource.list", &Value::Null).unwrap().as_array().unwrap().is_empty(), "not listed as an imported resource");
 }
 
+/// Projects without references load and stay clean.
 #[test]
 fn projects_without_references_load_and_stay_clean() {
     let s = session();
@@ -72,6 +78,7 @@ fn projects_without_references_load_and_stay_clean() {
     assert!(back.doc.project.references.is_empty());
 }
 
+/// Removing and undoing.
 #[test]
 fn removing_and_undoing() {
     let mut s = session();
@@ -87,6 +94,7 @@ fn removing_and_undoing() {
     assert_eq!(s.doc.project.reference_overlay.reference, Some(id));
 }
 
+/// Picking sets the brush color in linear light.
 #[test]
 fn picking_sets_the_brush_color_in_linear_light() {
     let mut s = session();
@@ -110,6 +118,7 @@ fn picking_sets_the_brush_color_in_linear_light() {
     }
 }
 
+/// Corrupt images are refused or flagged never a panic.
 #[test]
 fn corrupt_images_are_refused_or_flagged_never_a_panic() {
     let mut s = session();
@@ -131,6 +140,7 @@ fn corrupt_images_are_refused_or_flagged_never_a_panic() {
     back.to_project_bytes().unwrap();
 }
 
+/// Linked references use paths relative to the project and survive missing files.
 #[test]
 fn linked_references_use_paths_relative_to_the_project_and_survive_missing_files() {
     let dir = scratch("linked");
@@ -184,6 +194,7 @@ fn linked_references_use_paths_relative_to_the_project_and_survive_missing_files
     let _ = std::fs::remove_dir_all(&moved);
 }
 
+/// Saving in another folder keeps linked paths working.
 #[test]
 fn saving_in_another_folder_keeps_linked_paths_working() {
     let dir = scratch("saveas");
@@ -208,6 +219,7 @@ fn saving_in_another_folder_keeps_linked_paths_working() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A project file cannot make a headless session read files.
 #[test]
 fn a_project_file_cannot_make_a_headless_session_read_files() {
     let dir = scratch("headless");
@@ -223,6 +235,7 @@ fn a_project_file_cannot_make_a_headless_session_read_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Hostile params are errors.
 #[test]
 fn hostile_params_are_errors() {
     let mut s = session();
@@ -252,6 +265,7 @@ fn hostile_params_are_errors() {
     assert!(s.add_reference_bytes("a.png", two_tone()).is_err());
 }
 
+/// References and the overlay never reach an export.
 #[test]
 fn references_and_the_overlay_never_reach_an_export() {
     let export = |s: &mut Session| -> Vec<(String, Vec<u8>)> {

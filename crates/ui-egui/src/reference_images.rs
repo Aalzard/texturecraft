@@ -109,7 +109,8 @@ pub fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
     if app.ui.mode != Mode::Painting {
         return;
     }
-    let o = &app.session.doc.project.reference_overlay;
+    // A project file can hold any number: draw only what is in range
+    let o = &app.session.doc.project.reference_overlay.clamped();
     let Some(r) = o.reference.and_then(|id| app.session.doc.project.references.iter().find(|r| r.id == id)) else { return };
     let Some(image) = app.session.reference_image(r.id) else { return };
     let Some(tex) = texture(ui.ctx(), &app.session, r.id, r.grayscale) else { return };
