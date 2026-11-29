@@ -740,7 +740,7 @@ or MCP session read files: linked references stay `missing` there.
 | `reference.reload` | `{id?}` |
 
 `session.inspect` lists the references under `references`. Images over 32 megapixels or 256 MB are
-refused; a project holds at most 64 references.
+refused, as is one wider or taller than 16384 pixels; a project holds at most 64 references, and their decoded pixels share a 1 GiB budget (a reference over it keeps its place with `status: invalid`).
 
 ## Camera bookmarks
 

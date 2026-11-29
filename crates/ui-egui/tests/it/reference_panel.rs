@@ -102,7 +102,12 @@ fn reference_snapshot() {
     let mut session = texturecraft_engine::sample_session(512, 64).unwrap();
     let id = session.add_reference_bytes("picture.png", picture()).unwrap();
     execute(&mut session, "reference.overlay", &json!({"reference": id, "opacity": 0.5, "x": 0.5, "y": 0.5, "scale": 0.35})).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_pixels_per_point(1.0).wgpu().build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .wgpu()
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(8);
     h.render().unwrap().save(dir.join("reference-panel.png")).unwrap();
