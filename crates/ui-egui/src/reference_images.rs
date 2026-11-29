@@ -38,6 +38,9 @@ const READOUT_SIZE: Vec2 = vec2(86.0, 20.0);
 const READOUT_INSET: Vec2 = vec2(6.0, -26.0);
 /// The pinned overlay's slider ranges: position as a fraction of the 3D view (a little off-screen
 /// is allowed so an image can be tucked into a corner), and size as a fraction of the view height.
+/// They are deliberately narrower than what a project or `reference.overlay` may store
+/// (`OVERLAY_CENTER_RANGE`, `OVERLAY_SCALE_RANGE` in the core crate): a slider spans the useful
+/// part, and a wider value set by a command is kept until the slider is dragged.
 const POSITION_RANGE: std::ops::RangeInclusive<f32> = -0.5..=1.5;
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=3.0;
 
@@ -153,6 +156,64 @@ fn choose_files(app: &mut TextureCraftApp, link: bool) {
     app.ask_file(FileDialog::open_many().filter(tr("Images"), crate::web_files::IMAGE_EXTS), Bound::Project, move |app, paths| add_files(app, &paths, link));
 }
 
+/// Why a `width` × `height` clipboard image cannot be a reference (the limits a decoded file
+/// is held to), checked before the pixels are encoded so a huge copy costs no PNG encode.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn pasted_size_error(width: usize, height: usize) -> Option<String> {
+    let side = texturecraft_engine::formats::MAX_IMAGE_SIZE as usize;
+    let texels = (width as u64).saturating_mul(height as u64);
+    if width == 0 || height == 0 {
+        Some("the image is empty".into())
+    } else if width > side || height > side {
+        Some(format!("image is {width}x{height} (limit {side})"))
+    } else if texels > texturecraft_engine::reference_cmds::MAX_TEXELS {
+        Some(format!("image is {width}x{height}, more than {} texels", texturecraft_engine::reference_cmds::MAX_TEXELS))
+    } else {
+        None
+    }
+}
+
+/// The file a path copied as text names: a plain path, or a `file://` URL (percent-decoded; on
+/// Windows `file:///C:/x.png` is `C:/x.png`). `None` for empty text and other URL schemes.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn clipboard_path(text: &str) -> Option<std::path::PathBuf> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let Some(rest) = text.strip_prefix("file://") else {
+        return (!text.contains("://")).then(|| std::path::PathBuf::from(text));
+    };
+    // `file://localhost/x` and `file:///x` both name `/x` on this machine
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let decoded = percent_decode(rest)?;
+    // On Windows `/C:/x` (a drive letter after the URL's slash) is the path `C:/x`
+    let path = match decoded.as_bytes() {
+        [b'/', drive, b':', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => decoded.get(1..).unwrap_or(&decoded),
+        _ => decoded.as_str(),
+    };
+    Some(std::path::PathBuf::from(path))
+}
+
+/// `%XX` escapes decoded as UTF-8 bytes; `None` for a malformed escape or bytes that are not UTF-8.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Paste an image from the clipboard (or an image file's path copied as text).
 #[cfg(not(target_arch = "wasm32"))]
 fn paste(app: &mut TextureCraftApp, link: bool) {
@@ -161,6 +222,9 @@ fn paste(app: &mut TextureCraftApp, link: bool) {
         Err(e) => return app.toast(trf("The clipboard isn't available: {error}", &[("error", &e)]), true),
     };
     if let Ok(img) = clipboard.get_image() {
+        if let Some(e) = pasted_size_error(img.width, img.height) {
+            return app.toast(trf("Couldn't add {name}: {error}", &[("name", &"Pasted image.png"), ("error", &e)]), true);
+        }
         let Some(rgba) = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned()) else {
             return app.toast(tr("The clipboard has no image."), true);
         };
@@ -174,7 +238,7 @@ fn paste(app: &mut TextureCraftApp, link: bool) {
         }
         return;
     }
-    let path = clipboard.get_text().ok().map(|t| std::path::PathBuf::from(t.trim().trim_start_matches("file://")));
+    let path = clipboard.get_text().ok().and_then(|t| clipboard_path(&t));
     match path.filter(|p| p.is_file()) {
         Some(p) => add_files(app, &[p], link),
         None => app.toast(tr("The clipboard has no image."), true),
@@ -486,5 +550,51 @@ mod tests {
     #[test]
     fn the_zoom_range_is_ordered() {
         assert!(ZOOM_RANGE.start() < &1.0 && &1.0 < ZOOM_RANGE.end());
+    }
+
+    /// The overlay sliders never offer a value the project would clamp away, and they reach the
+    /// default overlay's values.
+    #[test]
+    fn the_overlay_sliders_lie_inside_the_stored_ranges() {
+        use texturecraft_engine::core::{OVERLAY_CENTER_RANGE, OVERLAY_SCALE_RANGE, ReferenceOverlay};
+        let inside = |inner: &std::ops::RangeInclusive<f32>, outer: &std::ops::RangeInclusive<f32>| {
+            outer.start() <= inner.start() && inner.end() <= outer.end() && inner.start() < inner.end()
+        };
+        assert!(inside(&POSITION_RANGE, &OVERLAY_CENTER_RANGE));
+        assert!(inside(&SIZE_RANGE, &OVERLAY_SCALE_RANGE));
+        let default = ReferenceOverlay::default();
+        assert!(default.center.iter().all(|c| POSITION_RANGE.contains(c)) && SIZE_RANGE.contains(&default.scale));
+    }
+
+    /// A clipboard image over the reference limits is refused from its size alone (before any
+    /// PNG encode); one within them passes.
+    #[test]
+    fn a_huge_pasted_image_is_refused_before_it_is_encoded() {
+        let side = texturecraft_engine::formats::MAX_IMAGE_SIZE as usize;
+        assert_eq!(pasted_size_error(1920, 1080), None);
+        assert_eq!(pasted_size_error(side, 2048), None);
+        for (w, h) in [(0, 10), (10, 0), (side + 1, 1), (1, side + 1), (8192, 8192), (usize::MAX, usize::MAX)] {
+            assert!(pasted_size_error(w, h).is_some(), "{w}x{h}");
+        }
+    }
+
+    /// Paths copied as text and `file://` URLs (percent escapes, `localhost`, Windows drive
+    /// letters) name the file; other URLs and malformed escapes name nothing.
+    #[test]
+    fn copied_paths_and_file_urls_name_the_file() {
+        use std::path::PathBuf;
+        assert_eq!(clipboard_path("  /home/a/wood.png \n"), Some(PathBuf::from("/home/a/wood.png")));
+        assert_eq!(clipboard_path("file:///home/a/my%20wood.png"), Some(PathBuf::from("/home/a/my wood.png")));
+        assert_eq!(clipboard_path("file://localhost/home/a.png"), Some(PathBuf::from("/home/a.png")));
+        assert_eq!(clipboard_path("file:///tmp/%C3%A9t%C3%A9.png"), Some(PathBuf::from("/tmp/été.png")));
+        let drive = clipboard_path("file:///C:/Users/me/Ref%20Pics/a.png");
+        if cfg!(windows) {
+            assert_eq!(drive, Some(PathBuf::from("C:/Users/me/Ref Pics/a.png")));
+        } else {
+            assert_eq!(drive, Some(PathBuf::from("/C:/Users/me/Ref Pics/a.png")));
+        }
+        for none in ["", "   ", "https://example.com/a.png", "file:///a%2", "file:///a%zz.png", "file:///%FF.png"] {
+            assert_eq!(clipboard_path(none), None, "{none:?}");
+        }
     }
 }
