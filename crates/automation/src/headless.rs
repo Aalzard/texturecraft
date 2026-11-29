@@ -64,6 +64,12 @@ pub struct Rendered {
     pub by: String,
 }
 
+/// Whether an image of `size` fits an adapter whose largest 2D texture is `max_side` pixels a side;
+/// a path-traced image that does not is traced on the CPU instead of failing on the GPU.
+fn fits_texture_limit(size: [u32; 2], max_side: u32) -> bool {
+    size[0].max(size[1]) <= max_side
+}
+
 /// Most samples per pixel a path-traced render may take.
 pub const MAX_TRACE_SAMPLES: u32 = 4096;
 
@@ -388,6 +394,7 @@ impl Headless {
             if !options.cpu
                 && !options.transparent
                 && let Ok(gpu) = self.gpu.get_or_insert_with(Gpu::new)
+                && fits_texture_limit(size, gpu.max_side())
             {
                 // Last-resort guard, as for viewport renders below
                 let session = &mut self.session;
@@ -460,6 +467,14 @@ pub fn batch_reply(results: Vec<Value>, failed: Option<(usize, &str, String)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The GPU path tracer is only used for images the adapter can hold.
+    #[test]
+    fn an_image_over_the_texture_limit_does_not_use_the_gpu_tracer() {
+        assert!(fits_texture_limit([2048, 1024], 2048));
+        assert!(!fits_texture_limit([2048, 2049], 2048));
+        assert!(!fits_texture_limit([4096, 16], 2048));
+    }
 
     #[test]
     fn closed_session_rejects_bake_mesh_before_reading_it() {
