@@ -337,7 +337,9 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
     }
 }
 
-/// `{width?, height?, preset?, scale?}` of `viewport.screenshot`.
+/// `{width?, height?, preset?, scale?, transparent?}` of `viewport.screenshot`: the size asked for,
+/// or the error that says what is wrong with the request (a wrong type is never ignored, and the
+/// real-time view cannot draw a transparent background).
 fn size_request(p: &Value) -> Result<texturecraft_render::output::SizeRequest, String> {
     let num = |k: &str| match p.get(k) {
         None | Some(Value::Null) => Ok(None),
@@ -347,8 +349,12 @@ fn size_request(p: &Value) -> Result<texturecraft_render::output::SizeRequest, S
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_str().ok_or("`preset` must be a string")?.to_string()),
     };
-    if p.get("transparent").and_then(Value::as_bool) == Some(true) {
-        return Err("a transparent background needs a path-traced render (Rendering mode, or `render` with `samples`)".into());
+    match p.get("transparent") {
+        None | Some(Value::Null | Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => {
+            return Err("a transparent background needs a path-traced render (Rendering mode, or `render` with `samples`)".into());
+        }
+        Some(_) => return Err("`transparent` must be true or false".into()),
     }
     Ok(texturecraft_render::output::SizeRequest { width: num("width")?, height: num("height")?, preset, scale: num("scale")? })
 }
@@ -378,6 +384,29 @@ mod tests {
         assert_eq!((decoded.width(), decoded.height()), (2, 1));
         assert_eq!(decoded.to_rgba8(), vec![255, 0, 0, 255, 0, 255, 0, 255]);
         assert!(encode_png(2, 1, vec![0; 3]).is_none());
+    }
+
+    /// A wrongly typed size parameter, or `transparent`, is an error naming it.
+    #[test]
+    fn a_screenshot_size_request_is_checked_not_guessed() {
+        use texturecraft_render::output::SizeRequest;
+        assert_eq!(size_request(&json!({})), Ok(SizeRequest::default()));
+        assert_eq!(size_request(&json!({"view": "2d", "transparent": false, "preset": null})), Ok(SizeRequest::default()));
+        let sized = size_request(&json!({"width": 640, "preset": "hd", "scale": 2})).unwrap();
+        assert_eq!((sized.width, sized.height, sized.preset.as_deref(), sized.scale), (Some(640), None, Some("hd"), Some(2)));
+        for (bad, keyword) in [
+            (json!({"width": "wide"}), "width"),
+            (json!({"height": 1.5}), "height"),
+            (json!({"width": -4}), "width"),
+            (json!({"scale": u64::MAX}), "scale"),
+            (json!({"preset": 4}), "preset"),
+            (json!({"transparent": true}), "path-traced"),
+            (json!({"transparent": "yes"}), "`transparent` must be"),
+            (json!({"transparent": 1}), "`transparent` must be"),
+        ] {
+            let error = size_request(&bad).unwrap_err();
+            assert!(error.contains(keyword), "{bad}: {error}");
+        }
     }
 
     #[test]

@@ -284,6 +284,11 @@ pub struct ScreenshotParams {
     /// Render multiplier per side: 1, 2 or 4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<u32>,
+    /// Asking for a transparent background is passed on to the app, which refuses it for the
+    /// real-time view with an error (only a path-traced `viewport_render` can draw one); it is
+    /// never dropped, which would return an opaque image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -628,6 +633,14 @@ mod tests {
         ] {
             assert!(!screenshot_refit(&p), "{p:?}");
         }
+    }
+
+    /// `transparent` is forwarded to the app (which refuses it) instead of being ignored.
+    #[test]
+    fn a_transparent_screenshot_request_reaches_the_app() {
+        let p: ScreenshotParams = serde_json::from_value(json!({"width": 512, "transparent": true})).unwrap();
+        assert_eq!(params(&p), json!({"width": 512, "transparent": true}));
+        assert_eq!(params(&ScreenshotParams::default()), json!({}));
     }
 
     #[test]
