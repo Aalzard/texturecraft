@@ -450,6 +450,15 @@ Use an absolute path on the host running TextureCraft. To change one preference,
 with `ui.inspect`, update that field and send the full `prefs` object to `ui.set`.
 A `prefs` object without `language` sets the system language (`""`), the default.
 
+## Photo projection commands
+
+Details of the audit and the workflow: [photo-projection.md](photo-projection.md).
+
+| Command | Params | Notes |
+|---|---|---|
+| `tool.stencil` | `{image?, center?, scale?, rotation?, tile?, opacity?, baseColorOnly?, clear?}` | Place an imported image (`resource.import`) as a screen-space stencil; every brush tool paints through it (`tool.stroke`), the Projection tool (`tool.projection`) paints its colors. `baseColorOnly` limits the Projection tool's strokes to the base color |
+| `tool.stencil.project` | `{viewport?, backfaceCulling?, angleFade?: [from, to], occlusion?}` | Bake the whole stencil from the current camera onto the visible surface of the selected layer or mask, one undo step; back faces and hidden surfaces stay clean, surfaces seen at a grazing angle fade out (defaults: the brush's culling and angle fade) |
+
 ## MCP server
 
 `texturecraft-cli mcp` speaks MCP on stdin/stdout (stdout carries only protocol messages).

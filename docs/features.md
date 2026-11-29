@@ -18,7 +18,7 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   your own: save the current brush, click to use it, rename, replace or delete it.
 - **Tools:** paint, eraser, **projection** (paints an image's colors), a **stencil** every brush tool
   paints through (its gray masks the stroke; hold S to move, turn and scale it; painting the quick mask,
-  or in the 2D UV view with any tool but projection, ignores the stencil), polygon fill (triangle, UV island or the whole mesh), **path** (Shift+click places a corner point for hard edges) and **lasso fill**, a
+  or in the 2D UV view with any tool but projection, ignores the stencil; **Project whole image** bakes it from the camera in one step, see [photo-projection.md](photo-projection.md)), polygon fill (triangle, UV island or the whole mesh), **path** (Shift+click places a corner point for hard edges) and **lasso fill**, a
   **particle brush**, **smudge**, **clone** (V + click sets the source, marked in the 3D and 2D views;
   an Aligned option keeps or restarts the offset per stroke), material picker, Shift+click straight
   lines (Ctrl+Shift+click snaps them to 15 degree steps), and painting directly in the **2D UV view**.

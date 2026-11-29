@@ -239,6 +239,9 @@ pub struct StencilState {
     pub tile: bool,
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
+    /// The Projection tool paints only the image's base color; the tool's other enabled channels stay untouched.
+    #[serde(default)]
+    pub base_color_only: bool,
 }
 
 impl StencilState {
@@ -248,7 +251,15 @@ impl StencilState {
 
     /// A stencil of `image` placed as `look` says.
     pub fn with_look(image: &str, look: StencilLook) -> StencilState {
-        StencilState { image: image.to_string(), center: look.center, scale: look.scale, rotation: look.rotation, tile: look.tile, opacity: look.opacity }
+        StencilState {
+            image: image.to_string(),
+            center: look.center,
+            scale: look.scale,
+            rotation: look.rotation,
+            tile: look.tile,
+            opacity: look.opacity,
+            base_color_only: false,
+        }
     }
 
     pub fn look(&self) -> StencilLook {

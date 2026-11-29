@@ -535,6 +535,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Output template", "输出模板"),
     ("Output templates", "输出模板"),
     ("Overlay", "叠加"),
+    ("Base color only", "仅基础颜色"),
+    ("Project whole image", "投影整张图像"),
     ("Overlay opacity", "叠加层不透明度"),
     ("PBR - Metallic Roughness (TextureCraft)", "PBR - 金属度/粗糙度（TextureCraft）"),
     ("Pick color", "拾取颜色"),

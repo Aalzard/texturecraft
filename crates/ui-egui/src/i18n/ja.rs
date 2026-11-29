@@ -583,6 +583,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Output template", "出力テンプレート"),
     ("Output templates", "出力テンプレート"),
     ("Overlay", "オーバーレイ"),
+    ("Base color only", "ベースカラーのみ"),
+    ("Project whole image", "画像全体を投影"),
     ("Overlay opacity", "オーバーレイの不透明度"),
     ("PBR - Metallic Roughness (TextureCraft)", "PBR - メタリック/ラフネス (TextureCraft)"),
     ("Pick color", "色を拾う"),

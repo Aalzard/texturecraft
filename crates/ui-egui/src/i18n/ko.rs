@@ -574,6 +574,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Output template", "출력 템플릿"),
     ("Output templates", "출력 템플릿"),
     ("Overlay", "오버레이"),
+    ("Base color only", "베이스 컬러만"),
+    ("Project whole image", "이미지 전체 투영"),
     ("Overlay opacity", "오버레이 불투명도"),
     ("PBR - Metallic Roughness (TextureCraft)", "PBR - 메탈릭 러프니스 (TextureCraft)"),
     ("Pick color", "색 고르기"),

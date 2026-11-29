@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Stencil",
             [],
             None,
-            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?, opacity?, clear?: bool}",
+            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?, opacity?, baseColorOnly?: bool (paint the image's color alone), clear?: bool}",
             always,
             stencil
         ),
@@ -464,6 +464,9 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(opacity) = f32p(params, "opacity") {
         stencil_state.opacity = opacity.clamp(0.0, 1.0);
+    }
+    if let Some(base_color_only) = boolp(params, "baseColorOnly") {
+        stencil_state.base_color_only = base_color_only;
     }
 
     session.revision = session.revision.wrapping_add(1);

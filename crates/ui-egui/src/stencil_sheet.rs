@@ -63,6 +63,21 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, sheet: &mut PropertyShe
     if sheet.slider(tr("Overlay opacity"), &mut opacity, 0.0..=1.0, 2).is_some() {
         app.run("tool.stencil", json!({ "opacity": opacity }));
     }
+
+    project_row(app, sheet, &stencil);
+}
+
+/// The Project whole image button, with Base color only at the row's end; the button is off while the quick mask is edited, which it can't paint
+fn project_row(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, stencil: &StencilState) {
+    let mut base_color_only = stencil.base_color_only;
+    let can_project = !app.session.quick_mask.editing;
+    let actions = sheet.action_row(&[(tr("Project whole image"), can_project)], tr("Base color only"), &mut base_color_only);
+    if actions.toggled {
+        app.run("tool.stencil", json!({ "baseColorOnly": base_color_only }));
+    }
+    if actions.clicked == Some(0) {
+        app.run("tool.stencil.project", json!({}));
+    }
 }
 
 /// What the section's reset puts back: where the stencil sits, its size and its turn

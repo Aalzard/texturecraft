@@ -595,6 +595,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Output template", "Modello di output"),
     ("Output templates", "Modelli di output"),
     ("Overlay", "Sovrapponi"),
+    ("Base color only", "Solo colore base"),
+    ("Project whole image", "Proietta l'intera immagine"),
     ("Overlay opacity", "Opacità sovrapposizione"),
     ("PBR - Metallic Roughness (TextureCraft)", "PBR - Metallico Rugosità (TextureCraft)"),
     ("Pick color", "Preleva colore"),

@@ -565,6 +565,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Output template", "قالب الإخراج"),
     ("Output templates", "قوالب الإخراج"),
     ("Overlay", "تراكب (Overlay)"),
+    ("Base color only", "اللون الأساسي فقط"),
+    ("Project whole image", "إسقاط الصورة كاملة"),
     ("Overlay opacity", "عتامة التراكب"),
     ("PBR - Metallic Roughness (TextureCraft)", "PBR - خشونة ومعدنية (TextureCraft)"),
     ("Pick color", "التقاط لون"),
