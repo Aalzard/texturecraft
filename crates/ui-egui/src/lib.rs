@@ -1225,7 +1225,9 @@ impl TextureCraftApp {
         self.next_autosave = now + period;
         let dir = user_dir("autosave");
         let path = self.autosave_path(&dir);
-        let snapshot = self.session.project_snapshot();
+        let mut snapshot = self.session.project_snapshot();
+        // The copy opens from the autosave folder: a linked path relative to the project's own folder would find nothing there
+        snapshot.project.references = self.session.references_absolute();
         let spawned = std::thread::Builder::new().name("texturecraft-autosave".into()).spawn(move || {
             let result =
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| reservation.save(&path, &snapshot).map_err(|error| error.to_string()));
