@@ -240,7 +240,7 @@ pub struct StencilState {
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
     /// The Projection tool paints only the image's base color; the tool's other enabled channels stay untouched.
-    #[serde(default)]
+    #[serde(default, rename = "baseColorOnly", alias = "base_color_only")]
     pub base_color_only: bool,
 }
 

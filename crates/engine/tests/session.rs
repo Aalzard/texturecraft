@@ -1121,6 +1121,24 @@ fn project_whole_image_refuses_bad_params_and_changes_nothing() {
 }
 
 #[test]
+fn the_stencil_reports_base_color_only_under_the_name_it_is_set_by() {
+    let mut s = session_with_stencil();
+    let off = execute(&mut s, "tool.stencil", &Value::Null).unwrap();
+    assert_eq!(off["baseColorOnly"], json!(false), "{off}");
+    let on = execute(&mut s, "tool.stencil", &json!({"baseColorOnly": true})).unwrap();
+    assert_eq!(on["baseColorOnly"], json!(true), "{on}");
+    // A saved stencil with the field's old spelling, or without it, still reads.
+    let old_spelling: texturecraft_engine::session::StencilState = serde_json::from_value(json!({
+        "image": "a.png", "center": [0.0, 0.0], "scale": 1.0, "rotation": 0.0, "tile": false, "opacity": 0.5, "base_color_only": true
+    }))
+    .unwrap();
+    assert!(old_spelling.base_color_only);
+    let none: texturecraft_engine::session::StencilState =
+        serde_json::from_value(json!({"image": "a.png", "center": [0.0, 0.0], "scale": 1.0, "rotation": 0.0, "tile": false, "opacity": 0.5})).unwrap();
+    assert!(!none.base_color_only);
+}
+
+#[test]
 fn project_whole_image_params_change_what_is_painted() {
     let mut s = session_with_stencil();
     let default = projected_texels(&mut s, json!({}));
