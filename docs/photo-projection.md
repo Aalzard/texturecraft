@@ -26,6 +26,17 @@ Painter's own Projection tool has no whole-image bake: this is an addition, not 
 reference behaviour. It reuses the stencil, the brush's culling and fade settings and the layer
 commit code of the existing tools and changes none of their results.
 
+## What it does not do
+
+- It paints the current texture set only, like the fills: a model with several sets takes the
+  photo one set at a time (select the set, project again).
+- Brush size, hardness, flow and symmetry do not apply; the brush's opacity, backface culling and
+  angle fade do, and `backfaceCulling`, `angleFade` (degrees, `[from, to]` with 0 <= from <= to <= 90)
+  and `occlusion` override the last two for one call. Bad values are refused, not replaced.
+- Base color only is not remembered across restarts and a cleared stencil forgets it.
+- On a 4096 x 4096 set the bake takes about 1.3 s on the interface thread (0.3 s at 2048,
+  0.1 s at 1024; measured on the development machine).
+
 ## Still open
 
 - The stencil is a flat 2D image. There is no perspective-corrected "camera match" and no
