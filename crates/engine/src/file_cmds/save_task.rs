@@ -23,9 +23,16 @@ impl Session {
         let path = if ext_of(path) == PROJECT_EXT { path.to_string() } else { format!("{path}.{PROJECT_EXT}") };
         let saved_revision = (!self.stroke_active()).then_some(self.save_revision);
 
+        // Linked references are written to find their files from where the project file lands
+        let references = std::path::absolute(&path).ok().and_then(|path| path.parent().map(|dir| self.references_for_dir(dir)));
+        let mut archive = self.capture_archive(self.doc.resources.clone(), Arc::clone);
+        if let Some(references) = &references {
+            archive.project.references = references.clone();
+        }
+
         SaveTask {
-            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path },
-            archive: self.capture_archive(self.doc.resources.clone(), Arc::clone),
+            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, references },
+            archive,
             bake_paint: self.doc.bake_paint.clone(),
             uv_source: self.saved_uv_source().cloned(),
         }
@@ -48,6 +55,6 @@ impl SaveTask {
         }
         .map_err(fe)?;
 
-        Ok(SaveOutput { path: self.target.path, project_id: self.target.project_id, saved_revision: self.target.saved_revision, adopt: self.target.adopt })
+        Ok(SaveOutput { path: self.target.path, project_id: self.target.project_id, saved_revision: self.target.saved_revision, adopt: self.target.adopt, references: self.target.references })
     }
 }

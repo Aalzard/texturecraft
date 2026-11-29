@@ -48,10 +48,12 @@ pub enum Panel {
     Export,
     /// The path tracer's settings (Window ▸ Views ▸ Renderer Settings, Rendering mode only)
     Renderer,
+    /// Reference images to paint from (Window ▸ Views ▸ Reference)
+    Reference,
 }
 
 /// Window ▸ Views items and the panels they show or hide.
-pub const VIEWS: [(&str, Panel); 15] = [
+pub const VIEWS: [(&str, Panel); 16] = [
     ("ui.view.assets", Panel::Assets),
     ("ui.view.bakingLog", Panel::BakingLog),
     ("ui.view.bakeMaps", Panel::MeshMapSettings),
@@ -63,6 +65,7 @@ pub const VIEWS: [(&str, Panel); 15] = [
     ("ui.view.log", Panel::Log),
     ("ui.view.meshMapBakers", Panel::MeshMapBakers),
     ("ui.view.properties", Panel::Properties),
+    ("ui.view.reference", Panel::Reference),
     ("ui.view.renderer", Panel::Renderer),
     ("ui.view.shader", Panel::Shader),
     ("ui.view.textureSetList", Panel::TextureSetList),
@@ -87,11 +90,11 @@ impl Panel {
             Self::History => mode != Mode::Rendering,
             Self::Shader => mode != Mode::Baking,
             Self::Renderer => mode == Mode::Rendering,
-            Self::Viewport | Self::TextureSetList | Self::Display | Self::Log => true,
+            Self::Viewport | Self::TextureSetList | Self::Display | Self::Log | Self::Reference => true,
         }
     }
 
-    pub const ALL: [Panel; 17] = [
+    pub const ALL: [Panel; 18] = [
         Panel::Viewport,
         Panel::Assets,
         Panel::AssetsSecond,
@@ -109,6 +112,7 @@ impl Panel {
         Panel::BakingLog,
         Panel::Export,
         Panel::Renderer,
+        Panel::Reference,
     ];
 
     pub fn name(self) -> &'static str {
@@ -131,6 +135,7 @@ impl Panel {
             Panel::BakingLog => "Baking Log",
             Panel::Export => "Export",
             Panel::Renderer => "Renderer Settings",
+            Panel::Reference => "Reference",
         }
     }
 
@@ -144,6 +149,7 @@ impl Panel {
             Panel::Export => 4.0,
             Panel::Renderer => 5.0,
             Panel::BakingLog => 6.0,
+            Panel::Reference => 7.0,
             _ => return None,
         };
         Some(Rect::from_min_size(egui::pos2(960.0, 90.0 + 50.0 * slot), vec2(300.0, 380.0)))
@@ -637,6 +643,7 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel) {
         Panel::BakingLog => crate::baking_log::body(app, ui),
         Panel::Export => crate::export_panel::body(app, ui),
         Panel::Renderer => crate::render_mode::settings_body(app, ui),
+        Panel::Reference => crate::reference_images::panel(app, ui),
         Panel::Viewport => {}
     });
 }

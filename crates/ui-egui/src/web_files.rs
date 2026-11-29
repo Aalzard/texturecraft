@@ -49,6 +49,8 @@ enum Pick {
     ExportPreset,
     /// New project › 3D mesh › Select...: the mesh the project is created from.
     NewProjectMesh(u64),
+    /// Reference panel: images to paint from, for the project that asked.
+    Reference(u64),
 }
 
 /// Files picked in the browser, waiting for the next frame: (file name, bytes, purpose).
@@ -69,16 +71,17 @@ fn apply_picked(app: &mut TextureCraftApp, picked: Vec<(String, Vec<u8>, Pick)>)
             }
 
             // A late project-bound pick must not modify the placeholder or a replacement project
-            Pick::Environment(_) | Pick::HighPoly(_) | Pick::Cage(_) if !app.session.project_open => {
+            Pick::Environment(_) | Pick::HighPoly(_) | Pick::Cage(_) | Pick::Reference(_) if !app.session.project_open => {
                 app.toast(tr("No project is open"), true);
                 continue;
             }
 
-            Pick::Environment(project_id) | Pick::HighPoly(project_id) | Pick::Cage(project_id) if project_id != app.session.project_id => {
+            Pick::Environment(project_id) | Pick::HighPoly(project_id) | Pick::Cage(project_id) | Pick::Reference(project_id) if project_id != app.session.project_id => {
                 app.toast(tr("The project changed while the dialog was open, so nothing was done"), true);
                 continue;
             }
 
+            Pick::Reference(_) => app.session.add_reference_bytes(&name, bytes).map(crate::reference_images::select),
             Pick::Environment(_) => app.session.import_resource_bytes(&name, bytes).map(|res| use_environment(app, &res)),
             Pick::HighPoly(_) => app.session.add_high_poly_bytes(&name, bytes).map(|n| app.toast(trf("High poly: {name}", &[("name", &n)]), false)),
             Pick::Cage(_) => app.session.set_cage_bytes(&name, bytes).map(|n| app.toast(trf("Cage: {name}", &[("name", &n)]), false)),
@@ -245,8 +248,8 @@ use texturecraft_engine::shader_parameters::shader_parameters_sidecar;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    download, export_mesh, export_textures, import_bake_mesh, import_environment, import_images, import_material, import_preset, open, open_sample_project,
-    pick_new_project_mesh, save_project, sync_unsaved, unsaved,
+    download, drop_reference, export_mesh, export_textures, import_bake_mesh, import_environment, import_images, import_material, import_preset, open,
+    open_sample_project, pick_new_project_mesh, pick_reference, save_project, sync_unsaved, unsaved,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -286,6 +289,24 @@ mod web {
     /// File › Import resources: pick images; they import on a later frame.
     pub fn import_images(ctx: &egui::Context) {
         pick(ctx, tr("Images"), IMAGE_EXTS, true, Pick::Open);
+    }
+
+    /// Reference panel › Add: pick images; they become references on a later frame.
+    pub fn pick_reference(app: &mut TextureCraftApp, ctx: &egui::Context) {
+        pick(ctx, tr("Images"), IMAGE_EXTS, true, Pick::Reference(app.session.project_id));
+    }
+
+    /// An image dropped on the Reference panel: it becomes a reference on a later frame.
+    pub fn drop_reference(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::DroppedFileHandle) {
+        let (file, ctx, project_id) = (file.clone(), ctx.clone(), app.session.project_id);
+        wasm_bindgen_futures::spawn_local(async move {
+            let name = file.path().display().to_string();
+            match file.bytes_async().await {
+                Ok(bytes) => INBOX.lock().unwrap_or_else(PoisonError::into_inner).push((name, bytes, Pick::Reference(project_id))),
+                Err(e) => log::warn!("couldn't read dropped file {name}: {e}"),
+            }
+            ctx.request_repaint();
+        });
     }
 
     /// Display settings › Import HDR: pick an equirect image; it becomes the environment on a

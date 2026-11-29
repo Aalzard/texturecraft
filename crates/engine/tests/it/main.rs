@@ -70,6 +70,7 @@ mod rebuilt_uv_layout;
 mod rename_project;
 mod resource_updater;
 mod resources_used;
+mod reference;
 mod sample;
 mod solo;
 mod swatches;

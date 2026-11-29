@@ -317,6 +317,7 @@ pub fn session(session: &Session) -> Value {
         "camera": crate::view_cmds::camera_json(session),
         "display": session.doc.project.display,
         "swatches": session.doc.project.swatches,
+        "references": crate::reference_cmds::list(session),
         "history": { "undo": session.undo_label(), "redo": session.redo_label(), "depth": session.history_labels().len() },
         "memoryBytes": session.memory().total(),
         "pendingTiles": session.pending_tiles(),

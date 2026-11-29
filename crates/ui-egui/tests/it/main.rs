@@ -89,6 +89,7 @@ mod properties_popup;
 mod properties_scroll;
 mod rail;
 mod reference_order;
+mod reference_panel;
 mod rename_anchor;
 mod reset_ui;
 mod resources_updater;
@@ -96,6 +97,7 @@ mod sample_project;
 mod settings_window;
 mod shelf_click;
 mod shelf_drag_ghost;
+
 mod shelf_drop;
 mod shelf_hover_preview;
 mod shelf_menu;

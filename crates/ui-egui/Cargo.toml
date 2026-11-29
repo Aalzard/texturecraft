@@ -35,6 +35,8 @@ craft-image-codecs = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts"] }
 sys-locale = "0.3"
+# Reference panel > Paste: an image from the clipboard (MIT OR Apache-2.0; already in the tree through egui-winit).
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 # Help > Check for Updates and the check at start (updates_ui.rs).
 craft-update = { workspace = true }
 # Native file dialogs (file_dialogs.rs); the browser build has none.

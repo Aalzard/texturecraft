@@ -693,6 +693,10 @@ mod native {
             let mut s = Session::from_project_file(pf)?;
             s.path = Some(path.to_string());
             s.modified = false;
+            // Linked references resolve against the project file's folder.
+            s.read_linked_files = true;
+            s.references.clear();
+            s.sync_references();
             Ok(s)
         } else {
             let f = read_mesh("file.open", path)?;
@@ -849,6 +853,9 @@ impl Session {
         let mut next = Session::new(doc, mesh, replacement_source)?;
         next.log.warnings("Importer", warnings);
         next.path = self.path.clone();
+        next.read_linked_files = self.read_linked_files;
+        next.references.clear();
+        next.sync_references();
         next.sync_images();
 
         // The cage uses triangle indices and barycentrics, so it needs identical geometry

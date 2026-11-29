@@ -6155,6 +6155,7 @@ version = "0.6.1"
 name = "texturecraft-ui-egui"
 version = "0.6.1"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "chrono",
  "craft-behavior",

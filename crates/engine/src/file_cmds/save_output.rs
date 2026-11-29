@@ -6,6 +6,7 @@ pub struct SaveOutput {
     pub(super) project_id: u64,
     pub(super) saved_revision: Option<u64>,
     pub(super) adopt: bool,
+    pub(super) references: Option<Vec<texturecraft_core::Reference>>,
 }
 
 impl SaveOutput {
@@ -17,6 +18,11 @@ impl SaveOutput {
 
         if self.adopt {
             session.path = Some(self.path.clone());
+
+            // An undo after Save As in another folder keeps pointing at the same files
+            if let Some(references) = &self.references {
+                session.adopt_reference_paths(references);
+            }
 
             // A stroke started after capture changes the revision only when committed
             if self.saved_revision == Some(session.save_revision) {

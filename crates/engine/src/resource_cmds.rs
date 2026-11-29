@@ -140,7 +140,8 @@ impl Session {
         }
 
         for (name, bytes) in &self.doc.resources {
-            if self.images.contains_key(name) || linked_packages.contains(name.as_str()) {
+            // Reference images are decoded on their own (8-bit, `sync_references`)
+            if self.images.contains_key(name) || linked_packages.contains(name.as_str()) || crate::reference_cmds::is_embedded_copy(name) {
                 continue;
             }
 
@@ -166,6 +167,7 @@ impl Session {
         }
 
         self.drop_missing_image_view();
+        self.sync_references();
     }
 
     /// Undo and redo restore resource bytes under the same name (the Resources Updater replaces
@@ -193,6 +195,7 @@ fn list(s: &Session) -> Value {
         s.doc
             .resources
             .iter()
+            .filter(|(k, _)| !crate::reference_cmds::is_embedded_copy(k))
             .map(|(k, v)| {
                 let (w, h) = s.images.get(k).map(|i| (i.width, i.height)).unwrap_or((0, 0));
                 json!({"name": k, "bytes": v.len(), "width": w, "height": h})
@@ -426,6 +429,8 @@ fn images_in_use(s: &Session) -> Vec<String> {
         let slot = source.mesh_map?;
         s.doc.baked.get(&slot.texture_set).is_some_and(|baked| baked.maps.contains_key(&slot.map)).then(|| name.clone())
     }));
+    // The embedded copies of reference images are not unused
+    used.extend(s.doc.resources.keys().filter(|name| crate::reference_cmds::is_embedded_copy(name)).cloned());
     used
 }
 

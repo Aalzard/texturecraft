@@ -306,7 +306,7 @@ keeps its state in a throwaway file.
 | `ui.reset` | | resets the panels, view settings and interface language without asking for confirmation. Other preferences and shortcuts stay |
 | `ui.bake.start` | `{ts?: index \| [indices]}` (default: the sets ticked in Bake mode) | Opens Bake mode and bakes in the background like the Bake button: the 3D view shows the maps landing on the model as they finish (see *Live bake preview*). → the `bake.preview` state. Errors when a bake is already running |
 | `ui.bake.cancel` | | Stops the running bake and restores the previous view mode. Finished sets stay applied. Eligible maps from the current set are kept in one undo step (see *Live bake preview*) |
-| `ui.set` | fields of the UI state, e.g. `{"layout": "Only3D"}`; `dock` is the panel layout, a craft-ui docking `Workspace` (`{version, layout: {root, floating}, hidden}`; `root` is a tree of `Split`, `Tabs` and `Stack` nodes over the panels `Viewport`, `Assets`, `TextureSetList`, `Layers`, `TextureSetSettings`, `Properties`, `Display`, `Shader`, `History`, `Log`, `BakingLog`, `MeshMapBakers`, `BakeMaps`, `BakeSettings`, `Export` and `Renderer` (a floating window holding one right-bar panel is that panel undocked); `hidden` lists where each closed panel was, so reopening it puts it back; a layout that does not read or has no docked `Viewport` becomes the default), `prefs` the settings (`{"language": "ja", "viewport_texture": 1, "brightness": "light", "accent": "blue"}`; missing fields take their defaults; `brightness` is `dark`, `mediumDark` (default), `mediumLight` or `light`, `accent` `copper` (default), `coral`, `blue`, `violet`, `green`, `amber` or `pink`, applied on the next frame; `system_title_bar` `true` has the system draw the title bar from the next start), `keymap` the custom shortcuts (`{"file.save": "F5"}`, `""` unbinds), `log_channel` the Log panel's tab (`General` or `Assets`) | `null` |
+| `ui.set` | fields of the UI state, e.g. `{"layout": "Only3D"}`; `dock` is the panel layout, a craft-ui docking `Workspace` (`{version, layout: {root, floating}, hidden}`; `root` is a tree of `Split`, `Tabs` and `Stack` nodes over the panels `Viewport`, `Assets`, `TextureSetList`, `Layers`, `TextureSetSettings`, `Properties`, `Display`, `Shader`, `History`, `Log`, `BakingLog`, `MeshMapBakers`, `BakeMaps`, `BakeSettings`, `Export`, `Renderer` and `Reference` (a floating window holding one right-bar panel is that panel undocked); `hidden` lists where each closed panel was, so reopening it puts it back; a layout that does not read or has no docked `Viewport` becomes the default), `prefs` the settings (`{"language": "ja", "viewport_texture": 1, "brightness": "light", "accent": "blue"}`; missing fields take their defaults; `brightness` is `dark`, `mediumDark` (default), `mediumLight` or `light`, `accent` `copper` (default), `coral`, `blue`, `violet`, `green`, `amber` or `pink`, applied on the next frame; `system_title_bar` `true` has the system draw the title bar from the next start), `keymap` the custom shortcuts (`{"file.save": "F5"}`, `""` unbinds), `log_channel` the Log panel's tab (`General` or `Assets`) | `null` |
 | `viewport.screenshot` | `{view?: "3d" \| "2d"}` | `{width, height, png}` (PNG, base64) |
 | `ui.screenshot` | | `{width, height, png}` of the whole window, after the next frame |
 | `ui.resize` | `{width, height}` | Sets the window's inner size in points (640–7680), leaving maximized state; for recordings and screenshots at a fixed size |
@@ -714,6 +714,33 @@ decal, not a second layer, so it follows every later edit and is saved with the 
 V swaps top and bottom). `symmetryOffset` moves the mirror plane along the axis, in world units from the mesh center (default 0, kept within the mesh, as the brush symmetry's offset). With a copy on, each of the three params may be sent alone and keeps the others.
 `session.inspect` shows the setting as `decal.symmetry` (`{axis: 0|1|2, flip, offset?}`, absent without
 a copy).
+
+## Reference images
+
+Pictures to paint from. They are kept with the project, shown in the **Reference** panel (Window ▸
+Views ▸ Reference, `ui.view.reference`) and can be pinned over the 3D view. The pinned overlay is
+drawn by the interface over the 3D view only: it is never part of a render, a path-traced image or
+an export. Projects saved before references existed load unchanged.
+
+Storage is the user's choice per image: `embedded` (default) keeps a copy in the project file;
+`linked` keeps a path, written relative to the project file's folder once the project is saved
+(`../refs/wood.png`), absolute before that. A linked file that is gone, or an image that does not
+decode, only marks its reference (`status: missing` / `invalid` with an `error`); the project still
+opens and saves. `reference.reload` reads linked files again. A project file never makes a headless
+or MCP session read files: linked references stay `missing` there.
+
+| Command | Params → result |
+|---|---|
+| `reference.add` | `{path \| resource, name?, storage?: embedded\|linked}` → `{id, name, storage, status, width, height, …}`. `path` is refused through `command.run` like every path (use `resource.import`, then `resource`). |
+| `reference.remove` | `{id}` (also unpins it) |
+| `reference.list` | `{}` → `{references: [{id, name, storage, path?, status, error?, width, height, flipH, flipV, grayscale}], overlay}` |
+| `reference.set` | `{id, name?, flipH?, flipV?, grayscale?}` |
+| `reference.overlay` | `{reference?: id \| null (off), opacity?, x?, y?, scale?}` → the overlay (`x`, `y`: image centre as a fraction of the 3D view; `scale`: image height as a fraction of the view height) |
+| `reference.pick` | `{id, u, v, radius?, apply?: true}` → `{linear: [r,g,b], srgb: "#rrggbb", applied}`: the colour at (`u`, `v`) of the image as shown (flips and grayscale applied), averaged over `radius` source pixels in linear light, set as the brush's Base color when `apply` |
+| `reference.reload` | `{id?}` |
+
+`session.inspect` lists the references under `references`. Images over 32 megapixels or 256 MB are
+refused; a project holds at most 64 references.
 
 ## Camera bookmarks
 
