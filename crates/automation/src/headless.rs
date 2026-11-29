@@ -51,6 +51,7 @@ pub struct RenderOptions {
 }
 
 impl RenderOptions {
+    /// The size part of these options, as the shared resolver takes it.
     fn size_request(&self) -> texturecraft_render::output::SizeRequest {
         texturecraft_render::output::SizeRequest { width: self.width, height: self.height, preset: self.preset.clone(), scale: self.scale }
     }

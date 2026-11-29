@@ -408,6 +408,7 @@ impl Tracer {
         self.rgba8_with(d, true)
     }
 
+    /// [`Tracer::rgba8`] and [`Tracer::rgba8_transparent`]: `transparent` leaves out the backdrop and the environment and writes the pixel's coverage as straight alpha.
     fn rgba8_with(&self, d: &TraceDisplay, transparent: bool) -> Vec<u8> {
         let n = self.samples.max(1) as f32;
         let (w, h) = (self.width as f32, self.height as f32);
@@ -1174,6 +1175,7 @@ mod tests {
         assert!(tr.acc.iter().all(|p| p.hit.is_finite() && p.env.is_finite()));
     }
 
+    /// A transparent render is clear where nothing was hit, equals the opaque one where the mesh covers the pixel, and has partial alpha on edges.
     #[test]
     fn transparent_output_keeps_the_mesh_and_drops_the_backdrop() {
         let s = scene("Studio Soft");

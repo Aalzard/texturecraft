@@ -238,6 +238,7 @@ fn path_traced_render_needs_no_gpu() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `render` sizes (`--size`, `--width`, `--scale`), a transparent background, and the errors for what cannot be met.
 #[test]
 fn render_resolution_scale_and_transparency() {
     let d = tmp("resolution");

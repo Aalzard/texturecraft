@@ -323,6 +323,7 @@ mod tests {
         assert_eq!(gpu.h.renderer.aux_size(1), Some(128));
     }
 
+    /// `display.msaa` off changes the silhouette's edges and back on restores the image (skipped without a GPU adapter).
     #[test]
     fn msaa_off_renders_one_sample_per_pixel() {
         let mesh = texturecraft_engine::geom::primitives::material_ball();

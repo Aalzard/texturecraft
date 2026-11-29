@@ -1872,6 +1872,7 @@ impl Renderer {
         })
     }
 
+    /// The per-view targets at `size`; `msaa_samples` is [`MSAA`], or 1 for no multisampled color target.
     fn create_targets(&self, device: &wgpu::Device, size: [u32; 2], msaa_samples: u32) -> ViewTargets {
         let hdr = target_view(device, "tc_hdr", size, self.hdr_format, 1);
         let accum = target_view(device, "tc_accum", size, self.hdr_format, 1);
@@ -1956,6 +1957,7 @@ impl Renderer {
         }
     }
 
+    /// The view's targets, rebuilt when the size or the sample count changed; the 1-sample scene pipelines are built the first time a view asks for them.
     #[allow(clippy::too_many_arguments)]
     fn targets(
         &mut self,
