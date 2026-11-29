@@ -63,11 +63,14 @@ pub fn specs() -> Vec<CommandSpec> {
 pub const MAX_TEXELS: u64 = 1 << 25;
 /// Largest reference file.
 pub const MAX_BYTES: usize = 256 << 20;
-/// Resource name prefix of embedded copies (kept out of the Assets list and the unused-resource sweep).
+/// Resource name prefix given to new embedded copies. Only a name of the project's own
+/// references makes a resource an embedded copy (see [`is_embedded_copy`]), never the prefix,
+/// so an image the user imported as `reference.png` stays an ordinary asset.
 pub const RESOURCE_PREFIX: &str = "reference.";
-/// Is resource `name` the embedded copy of a reference image (not an asset to list or use)?
-pub fn is_embedded_copy(name: &str) -> bool {
-    name.starts_with(RESOURCE_PREFIX)
+/// Is resource `name` the embedded copy of one of the project's reference images (not an asset
+/// to list or use, and kept by the unused-resource sweep)?
+pub fn is_embedded_copy(project: &texturecraft_core::Project, name: &str) -> bool {
+    project.references.iter().any(|r| matches!(&r.source, ReferenceSource::Embedded { resource } if resource == name))
 }
 
 /// Largest side of a display copy (what a GPU texture holds everywhere).
@@ -357,7 +360,10 @@ impl Session {
         let missing: Vec<Reference> = self.doc.project.references.iter().filter(|r| !self.references.contains_key(&r.id)).cloned().collect();
         for r in missing {
             let entry = self.load_reference(&r);
-            if let Err(e) = &entry.state {
+            // A link that is only not followed yet (a headless session, or before the app opens the
+            // project from disk) is not a failure: the status says so, the Log stays quiet
+            let followed = self.read_linked_files || matches!(r.source, ReferenceSource::Embedded { .. });
+            if let (Err(e), true) = (&entry.state, followed) {
                 self.log.push(format!("reference {}: {}", r.name, e.message()));
             }
             self.references.insert(r.id, entry);
@@ -408,7 +414,9 @@ impl Session {
             let source = match link {
                 Some(path) => ReferenceSource::Linked { path },
                 None => {
-                    let resource = format!("{RESOURCE_PREFIX}{id}.{}", texturecraft_formats::sanitize_resource_name(leaf));
+                    // A resource of the same name (a hand-edited project) is never overwritten
+                    let base = format!("{RESOURCE_PREFIX}{id}.{}", texturecraft_formats::sanitize_resource_name(leaf));
+                    let resource = crate::resource_cmds::unique_resource_name(base, |name| s.doc.resources.contains_key(name));
                     s.doc.resources.insert(resource.clone(), Arc::new(bytes));
                     ReferenceSource::Embedded { resource }
                 }

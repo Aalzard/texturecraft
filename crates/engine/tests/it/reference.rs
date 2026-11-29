@@ -268,3 +268,61 @@ fn references_and_the_overlay_never_reach_an_export() {
     execute(&mut plain, "reference.overlay", &json!({"reference": id, "opacity": 1.0, "scale": 2.0})).unwrap();
     assert_eq!(export(&mut plain), before);
 }
+
+/// A user image that happens to be named `reference.png` is an ordinary asset: it is listed, decoded,
+/// kept by "remove unused" when a layer uses it, and survives a save and load.
+#[test]
+fn an_image_named_reference_png_stays_an_ordinary_asset() {
+    let mut s = session();
+    let name = s.import_resource_bytes("reference.png", two_tone()).unwrap();
+    assert_eq!(name, "reference.png");
+    assert!(s.images.contains_key("reference.png"), "decoded as an image");
+    let listed = execute(&mut s, "resource.list", &Value::Null).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "listed: {listed}");
+
+    // After a save and load it is still an image (the old prefix test skipped it)
+    let back = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(back.images.contains_key("reference.png"), "decoded again after load");
+
+    // A real reference next to it is hidden from the list; the asset is not
+    let id = s.add_reference_bytes("wood.png", two_tone()).unwrap();
+    let listed = execute(&mut s, "resource.list", &Value::Null).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "only the asset: {listed}");
+    execute(&mut s, "file.removeUnused", &Value::Null).unwrap();
+    assert!(s.reference_image(id).is_some(), "the reference keeps its copy");
+    assert!(!s.doc.resources.contains_key("reference.png"), "the unused asset is swept like any other");
+}
+
+/// Opening a project whose references are linked must not log "not read in this session" for them:
+/// the app reads them right after, and a headless session reports the status instead.
+#[test]
+fn opening_a_project_with_linked_references_logs_no_false_errors() {
+    let dir = scratch("false_log");
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    let project = dir.join("p.tcraft");
+    let mut s = session();
+    s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+
+    let open = texturecraft_engine::file_cmds::open_path(&project.display().to_string()).unwrap();
+    assert!(open.log.iter().all(|l| !l.contains("not read in this session")), "{:?}", open.log);
+    assert_eq!(open.reference_image(open.doc.project.references[0].id).map(|i| i.width), Some(4));
+
+    let headless = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(headless.log.iter().all(|l| !l.contains("not read in this session")), "{:?}", headless.log);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A resource already holding the name a new embedded copy would take is not overwritten.
+#[test]
+fn a_new_embedded_copy_never_overwrites_a_resource_of_the_same_name() {
+    let mut s = session();
+    let next = s.doc.project.next_id;
+    let taken = format!("reference.{next}.pic.png");
+    s.doc.resources.insert(taken.clone(), std::sync::Arc::new(b"user bytes".to_vec()));
+    let id = s.add_reference_bytes("pic.png", two_tone()).unwrap();
+    assert_eq!(id, next);
+    assert_eq!(s.doc.resources.get(&taken).map(|b| b.as_slice()), Some(&b"user bytes"[..]), "the existing resource is untouched");
+    assert!(s.reference_image(id).is_some());
+    assert_eq!(s.doc.resources.len(), 2);
+}
