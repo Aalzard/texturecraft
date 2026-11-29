@@ -51,6 +51,14 @@ fn str_of<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
 }
 
+/// An optional string parameter; any other type is an error naming it (never silently ignored).
+fn opt_str_of<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, AutomationError> {
+    match p.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(format!("`{k}` must be a string"))),
+    }
+}
+
 fn u32_of(p: &Value, k: &str) -> Result<Option<u32>, AutomationError> {
     match p.get(k) {
         None | Some(Value::Null) => Ok(None),
@@ -113,7 +121,7 @@ impl Headless {
                     samples: u32_of(p, "samples")?,
                     bounces: u32_of(p, "bounces")?,
                     cpu: bool_of(p, "cpu")?,
-                    preset: str_of(p, "preset").map(str::to_string),
+                    preset: opt_str_of(p, "preset")?.map(str::to_string),
                     scale: u32_of(p, "scale")?,
                     transparent: bool_of(p, "transparent")?,
                 };
@@ -275,6 +283,33 @@ mod tests {
         assert!(r[5]["error"].as_str().unwrap().contains("not granted"), "{}", r[5]);
         assert_eq!(r[6]["result"]["completed"], 1);
         assert_eq!(r[6]["result"]["failed"]["index"], 1);
+    }
+
+    /// Hostile `render` sizes are errors that name the problem, refused before anything is
+    /// allocated or rendered: a wrong type (a numeric preset is not ignored), 0, an edge past
+    /// `u32`, a negative edge, a scale that is not 1, 2 or 4, and a size over the limit.
+    #[test]
+    fn hostile_render_sizes_are_errors() {
+        let h = session();
+        let mut h = h.lock().unwrap();
+        for (params, keyword) in [
+            (json!({"preset": 4, "samples": 1}), "`preset` must be a string"),
+            (json!({"preset": "huge", "samples": 1}), "unknown size preset"),
+            (json!({"width": 0, "samples": 1}), "render size 0x0"),
+            (json!({"width": 0, "height": 0}), "render size 0x0"),
+            (json!({"width": u64::from(u32::MAX) + 1, "samples": 1}), "`width` must be a whole number"),
+            (json!({"height": -16, "samples": 1}), "`height` must be a whole number"),
+            (json!({"width": 1.5e300, "samples": 1}), "`width` must be a whole number"),
+            (json!({"scale": 3, "samples": 1}), "render scale 3"),
+            (json!({"scale": 0}), "render scale 0"),
+            (json!({"width": u32::MAX, "height": u32::MAX, "scale": 4, "samples": 1}), "over the export limit"),
+            (json!({"preset": "4k", "samples": 1}), "over the export limit of 2048"),
+            (json!({"transparent": "yes", "samples": 1}), "`transparent` must be true or false"),
+            (json!({"transparent": true}), "needs a path-traced render"),
+        ] {
+            let error = h.handle("render", &params).unwrap_err().to_string();
+            assert!(error.contains(keyword), "{params}: {error}");
+        }
     }
 
     #[test]
