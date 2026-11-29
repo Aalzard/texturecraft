@@ -357,3 +357,18 @@ fn decoded_references_are_held_to_a_memory_budget() {
     assert!(message.contains("budget"), "{message}");
     assert_eq!(s.doc.project.references.len(), 2, "the project keeps both");
 }
+
+/// `reference.add` with a `name` is one user action, so one undo takes the whole reference away
+/// (it was an "Add reference" step plus a "Rename reference" step, so the first undo only renamed it).
+#[test]
+fn adding_a_named_reference_is_one_undo_step() {
+    let mut s = session();
+    let name = s.import_resource_bytes("wood.png", two_tone()).unwrap();
+    let depth = s.history_labels().len();
+    let added = execute(&mut s, "reference.add", &json!({"resource": name, "name": "  Oak  "})).unwrap();
+    assert_eq!(added["name"], "Oak");
+    assert_eq!(s.history_labels().len(), depth + 1, "{:?}", s.history_labels());
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(s.doc.project.references.is_empty(), "one undo removes the named reference");
+}
+

@@ -407,12 +407,18 @@ impl Session {
     /// Add a reference from image bytes, embedded in the project (one undo step). Works
     /// everywhere, so drag and drop, paste and the browser use it.
     pub fn add_reference_bytes(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<u64> {
-        self.add_reference_from("reference.add", file_name, bytes, None)
+        self.add_reference_from("reference.add", file_name, bytes, None, None)
     }
 
     /// Add the image file at `path`, embedded or linked.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn add_reference_file(&mut self, path: &str, linked: bool) -> Result<u64> {
+        self.add_reference_file_named(path, linked, None)
+    }
+
+    /// [`Session::add_reference_file`] shown as `name` when given (the file's name otherwise), in the same undo step.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn add_reference_file_named(&mut self, path: &str, linked: bool, name: Option<String>) -> Result<u64> {
         let meta = std::fs::metadata(path).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
         if meta.len() > MAX_BYTES as u64 {
             return Err(bad("reference.add", format!("{path} is larger than {} MB", MAX_BYTES >> 20)));
@@ -429,11 +435,12 @@ impl Session {
         } else {
             None
         };
-        self.add_reference_from("reference.add", path, bytes, link)
+        self.add_reference_from("reference.add", path, bytes, link, name)
     }
 
-    /// Decode `bytes` and add them as a reference (one undo step): linked at `link` when given, else embedded.
-    fn add_reference_from(&mut self, cmd: &str, file_name: &str, bytes: Vec<u8>, link: Option<String>) -> Result<u64> {
+    /// Decode `bytes` and add them as a reference (one undo step): linked at `link` when given, else
+    /// embedded, and shown as `name` when given (else the file's name).
+    fn add_reference_from(&mut self, cmd: &str, file_name: &str, bytes: Vec<u8>, link: Option<String>, name: Option<String>) -> Result<u64> {
         if self.doc.project.references.len() >= MAX_REFERENCES {
             return Err(bad(cmd, format!("a project holds at most {MAX_REFERENCES} reference images")));
         }
@@ -442,6 +449,7 @@ impl Session {
             return Err(bad(cmd, format!("{file_name}: the reference images already hold {} MB; remove one first", MAX_CACHED_BYTES >> 20)));
         }
         let leaf = std::path::Path::new(file_name).file_name().and_then(|n| n.to_str()).unwrap_or("reference");
+        let shown = name.unwrap_or_else(|| leaf.to_string());
         let id = self.edit("Add reference", |s| {
             let id = s.doc.project.alloc_id().0;
             let source = match link {
@@ -454,7 +462,7 @@ impl Session {
                     ReferenceSource::Embedded { resource }
                 }
             };
-            s.doc.project.references.push(Reference { id, name: leaf.to_string(), source, flip_h: false, flip_v: false, grayscale: false });
+            s.doc.project.references.push(Reference { id, name: shown, source, flip_h: false, flip_v: false, grayscale: false });
             Ok(id)
         })?;
         let resolved = match self.doc.project.references.iter().find(|r| r.id == id).map(|r| r.source.clone()) {
@@ -511,41 +519,33 @@ fn storage_linked(p: &Value) -> Result<bool> {
     }
 }
 
-/// `reference.add`: from a file path or an imported resource.
+/// `reference.add`: from a file path or an imported resource, as one undo step (the name included).
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let linked = storage_linked(p)?;
+    let name = strp(p, "name").map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(MAX_REFERENCE_NAME_CHARS).collect::<String>());
     let id = if let Some(resource) = strp(p, "resource") {
         if linked {
             return Err(bad("reference.add", "a resource is already stored in the project; use `path` to link a file"));
         }
         let bytes = s.doc.resources.get(resource).map(|b| b.as_ref().clone()).ok_or_else(|| bad("reference.add", format!("no resource `{resource}`")))?;
-        s.add_reference_from("reference.add", resource, bytes, None)?
+        s.add_reference_from("reference.add", resource, bytes, None, name)?
     } else if let Some(path) = strp(p, "path") {
-        add_path(s, path, linked)?
+        add_path(s, path, linked, name)?
     } else {
         return Err(bad("reference.add", "`path` or `resource` is required"));
     };
-    if let Some(name) = strp(p, "name").filter(|n| !n.trim().is_empty()) {
-        let name = name.trim().chars().take(MAX_REFERENCE_NAME_CHARS).collect::<String>();
-        s.edit("Rename reference", |s| {
-            if let Some(r) = s.doc.project.references.iter_mut().find(|r| r.id == id) {
-                r.name = name;
-            }
-            Ok(())
-        })?;
-    }
     Ok(entry_json(s, id))
 }
 
-/// Add path.
+/// `reference.add {path}`: the image file at `path`, embedded or linked, shown as `name` when given.
 #[cfg(not(target_arch = "wasm32"))]
-fn add_path(s: &mut Session, path: &str, linked: bool) -> Result<u64> {
-    s.add_reference_file(path, linked)
+fn add_path(s: &mut Session, path: &str, linked: bool, name: Option<String>) -> Result<u64> {
+    s.add_reference_file_named(path, linked, name)
 }
 
-/// Add path.
+/// `reference.add {path}` in the browser: there are no file paths, so an error.
 #[cfg(target_arch = "wasm32")]
-fn add_path(_: &mut Session, _: &str, _: bool) -> Result<u64> {
+fn add_path(_: &mut Session, _: &str, _: bool, _: Option<String>) -> Result<u64> {
     Err(EngineError::Other("file paths are not available in the browser; drop or paste the image instead".into()))
 }
 
