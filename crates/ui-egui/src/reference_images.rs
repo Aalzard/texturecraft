@@ -5,14 +5,14 @@
 //! Everything that changes the project goes through the `reference.*` engine commands.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use egui::{Color32, Id, Rect, RichText, Sense, Stroke, TextureHandle, Ui, Vec2, pos2, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::{Reference, ReferenceSource};
-use texturecraft_engine::reference_cmds::{DISPLAY_SIDE, RefView, hex};
+use texturecraft_engine::reference_cmds::{DISPLAY_SIDE, RefImage, RefView, hex};
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr, trf};
@@ -73,16 +73,18 @@ fn rect_id() -> Id {
 #[derive(Clone, Default)]
 struct Textures(Arc<Mutex<TextureMap>>);
 
-type TextureMap = HashMap<(u64, bool), (usize, TextureHandle)>;
+/// A texture with a weak handle on the image it shows. The weak handle keeps that image's
+/// allocation from being reused, so an image decoded again (a reload) can never pass for the old
+/// one, as a bare address could when the allocator hands the same block back.
+type TextureMap = HashMap<(u64, bool), (Weak<RefImage>, TextureHandle)>;
 
 /// The egui texture of reference `id` (grayscale applied), made again when the image changed.
 fn texture(ctx: &egui::Context, session: &Session, id: u64, gray: bool) -> Option<TextureHandle> {
     let image = session.reference_image(id)?;
-    let key = Arc::as_ptr(&image) as usize;
     let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Textures>(Id::unique("texturecraft-reference-textures")).clone());
     let mut map = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((k, tex)) = map.get(&(id, gray))
-        && *k == key
+    if let Some((shown, tex)) = map.get(&(id, gray))
+        && Weak::ptr_eq(shown, &Arc::downgrade(&image))
     {
         return Some(tex.clone());
     }
@@ -90,7 +92,7 @@ fn texture(ctx: &egui::Context, session: &Session, id: u64, gray: bool) -> Optio
     let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
     let tex = ctx.load_texture(format!("reference-{id}-{gray}"), color, egui::TextureOptions::LINEAR);
     map.retain(|(i, _), _| session.doc.project.references.iter().any(|r| r.id == *i));
-    map.insert((id, gray), (key, tex.clone()));
+    map.insert((id, gray), (Arc::downgrade(&image), tex.clone()));
     Some(tex)
 }
 
@@ -438,6 +440,27 @@ mod tests {
         }
         for no in ["model.tcraft", "mesh.obj", "scene.glb", "noext", "archive.zip", ""] {
             assert!(!is_image_file(Path::new(no)), "{no}");
+        }
+    }
+
+    /// An image decoded again (a reload after the linked file changed) gets a texture of its own,
+    /// even when the allocator hands the old image's memory to the new one.
+    #[test]
+    fn a_reloaded_image_never_reuses_the_old_texture() {
+        use texturecraft_engine::reference_cmds::RefEntry;
+        let ctx = egui::Context::default();
+        let mut session = Session::new_project("t", texturecraft_engine::geom::primitives::builtin("plane").unwrap(), "builtin:plane", None, 128).unwrap();
+        let id = 7;
+        let image = |shade: u8| Arc::new(RefImage { width: 2, height: 2, rgba: vec![shade; 16] });
+        session.references.insert(id, RefEntry { state: Ok(image(10)), resolved: None });
+        let mut shown = texture(&ctx, &session, id, false).unwrap().id();
+        for shade in 20..40 {
+            // The old image is dropped before the new one is made, as `reference.reload` does
+            session.references.remove(&id);
+            session.references.insert(id, RefEntry { state: Ok(image(shade)), resolved: None });
+            let next = texture(&ctx, &session, id, false).unwrap().id();
+            assert_ne!(next, shown, "shade {shade} drew the previous image's texture");
+            shown = next;
         }
     }
 
