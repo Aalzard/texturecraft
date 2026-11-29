@@ -1117,6 +1117,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Couldn't render the image: {error}", "画像をレンダーできませんでした: {error}"),
     ("no rendered view to capture yet", "キャプチャできるレンダー済みビューがまだありません"),
     ("Image size...", "画像サイズ..."),
+    ("Stopped: the image size can't be met (Image size...)", "停止中: この画像サイズにはできません (画像サイズ...)"),
     ("Anti-aliasing", "アンチエイリアス"),
     (
         "Anti-aliasing on: smooth edges, refined while the view is still. Click for crisp texels (faster).",

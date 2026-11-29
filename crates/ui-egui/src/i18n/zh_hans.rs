@@ -1057,6 +1057,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Couldn't render the image: {error}", "无法渲染图像:{error}"),
     ("no rendered view to capture yet", "还没有可捕获的已渲染视图"),
     ("Image size...", "图像尺寸..."),
+    ("Stopped: the image size can't be met (Image size...)", "已停止：无法使用此图像尺寸（图像尺寸...）"),
     ("Anti-aliasing", "抗锯齿"),
     (
         "Anti-aliasing on: smooth edges, refined while the view is still. Click for crisp texels (faster).",

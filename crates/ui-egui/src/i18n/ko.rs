@@ -1102,6 +1102,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Couldn't render the image: {error}", "이미지를 렌더할 수 없습니다: {error}"),
     ("no rendered view to capture yet", "아직 캡처할 렌더된 뷰가 없습니다"),
     ("Image size...", "이미지 크기..."),
+    ("Stopped: the image size can't be met (Image size...)", "중지됨: 이 이미지 크기로 렌더링할 수 없습니다 (이미지 크기...)"),
     ("Anti-aliasing", "안티앨리어싱"),
     (
         "Anti-aliasing on: smooth edges, refined while the view is still. Click for crisp texels (faster).",

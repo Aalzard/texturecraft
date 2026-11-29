@@ -111,6 +111,19 @@ fn file_stem(app: &TextureCraftApp) -> String {
     texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name)
 }
 
+/// The size the Export image settings are resolved against: in Rendering mode the view size
+/// it traces at (points), else the 3D view's last frame (physical pixels, what the real-time
+/// export renders again). They differ on a HiDPI screen, so the window shows each mode's own.
+pub fn base_size(app: &TextureCraftApp) -> Option<[u32; 2]> {
+    if app.ui.mode == Mode::Rendering {
+        return app.render.base_size();
+    }
+    app.render_state.as_ref().and_then(|rs| {
+        let r = rs.renderer.read();
+        r.callback_resources.get::<crate::gpu::GpuState>().and_then(|g| g.renderer.last_frame(crate::viewport::VIEW_3D)).map(|f| f.size)
+    })
+}
+
 /// The Export image window.
 pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if !app.ui.windows.image_export {
@@ -118,10 +131,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
     let mut open = true;
     let rendering = app.ui.mode == Mode::Rendering;
-    let base = app.render_state.as_ref().and_then(|rs| {
-        let r = rs.renderer.read();
-        r.callback_resources.get::<crate::gpu::GpuState>().and_then(|g| g.renderer.last_frame(crate::viewport::VIEW_3D)).map(|f| f.size)
-    });
+    let base = base_size(app);
     let mut save = false;
     crate::windows::window("image_export", tr("Export image"), &mut open).default_width(280.0).show(ctx, |ui| {
         let e = &mut app.ui.prefs.image_export;

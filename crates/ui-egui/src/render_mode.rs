@@ -250,6 +250,10 @@ pub struct RenderView {
     /// The traced environment and what it was built from (see [`EnvKey`]): building one takes a
     /// while, and the scene is rebuilt on every display change.
     env: Mutex<Option<(EnvKey, Arc<EnvImage>)>>,
+    /// The view size Rendering mode last resolved the Export image settings against (points, as
+    /// it traces; not the raster view's physical pixels), so the Export image window shows the
+    /// size this mode really renders at on a HiDPI screen too.
+    base: Option<[u32; 2]>,
 }
 
 /// The environment name and allocation identity of its imported image.
@@ -415,6 +419,8 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
 
 /// Draw Rendering mode over the 3D view in `rect` (navigation is handled by the 3D view).
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
+    let (w, h) = render_size(rect);
+    app.render.base = Some([w, h]);
     if let Some(error) = size_error(app, rect) {
         // The settings cannot be met: say so, and keep no render of another size to save
         drop_gpu(app);
@@ -426,7 +432,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
             ui.centered_and_justified(|ui| ui.label(RichText::new(error).color(tokens.danger)));
         });
-        overlay(app, ui, rect, false);
+        overlay(app, ui, rect, Status::Stopped);
         return;
     }
     // The GPU tracer always resolves over the backdrop: transparent renders trace on the CPU.
@@ -435,7 +441,16 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
         drop_gpu(app);
         show_cpu(app, ui, rect);
     }
-    overlay(app, ui, rect, on_gpu);
+    overlay(app, ui, rect, if on_gpu { Status::Gpu } else { Status::Cpu });
+}
+
+/// What the status card reports: the device tracing the render, or that nothing is traced
+/// because the Export image size cannot be met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Gpu,
+    Cpu,
+    Stopped,
 }
 
 /// Advance the CPU render and keep the last completed image visible during restarts.
@@ -825,8 +840,10 @@ fn drop_gpu(app: &mut TextureCraftApp) {
     }
 }
 
-/// The render status and settings card in the top-left corner.
-fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
+/// The render status and settings card in the top-left corner; `status` names the tracing device,
+/// or says the render is stopped because the Export image size cannot be met.
+fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
+    let on_gpu = status == Status::Gpu;
     let tk = Tokens::get(ui.ctx());
     let card = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(250.0, 236.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -836,6 +853,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let running = app.render.samples < max;
         ui.label(RichText::new(tr("RENDERING")).size(11.0).strong());
         let template = match (running, on_gpu) {
+            _ if status == Status::Stopped => n_("Stopped: the image size can't be met (Image size...)"),
             (true, true) => n_("Rendering on GPU: {n} / {max} samples, {s} s"),
             (true, false) => n_("Rendering on CPU: {n} / {max} samples, {s} s"),
             (false, true) => n_("Done on GPU: {n} / {max} samples, {s} s"),
@@ -849,7 +867,8 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         if let Some((_, e)) = app.render.gpu_error.as_ref().filter(|_| !on_gpu && !app.ui.render.cpu) {
             line.on_hover_text(trf("The GPU couldn't render this scene: {error}", &[("error", e)]));
         }
-        ui.add(egui::ProgressBar::new(app.render.samples as f32 / max as f32).desired_height(4.0));
+        let progress = if status == Status::Stopped { 0.0 } else { app.render.samples as f32 / max as f32 };
+        ui.add(egui::ProgressBar::new(progress).desired_height(4.0));
         ui.horizontal(|ui| {
             ui.label(tr("Samples"));
             ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=16384));
@@ -893,6 +912,12 @@ fn save(app: &mut TextureCraftApp) {
 }
 
 impl RenderView {
+    /// The view size the Export image settings were last resolved against in Rendering mode
+    /// (points, see the `base` field); `None` before Rendering mode drew a frame.
+    pub fn base_size(&self) -> Option<[u32; 2]> {
+        self.base
+    }
+
     pub fn is_active(&self) -> bool {
         self.job.is_some() || self.gpu.is_some() || self.texture.is_some()
     }

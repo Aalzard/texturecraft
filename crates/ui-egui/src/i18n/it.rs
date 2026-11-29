@@ -1129,6 +1129,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Couldn't render the image: {error}", "Impossibile eseguire il render dell'immagine: {error}"),
     ("no rendered view to capture yet", "ancora nessuna vista renderizzata da catturare"),
     ("Image size...", "Dimensione immagine..."),
+    ("Stopped: the image size can't be met (Image size...)", "Fermato: la dimensione immagine non è possibile (Dimensione immagine...)"),
     ("Anti-aliasing", "Anti-aliasing"),
     (
         "Anti-aliasing on: smooth edges, refined while the view is still. Click for crisp texels (faster).",
