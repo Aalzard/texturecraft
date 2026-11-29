@@ -408,8 +408,9 @@ pub struct TextureCraftApp {
     styled: Option<(theme::Brightness, theme::Accent)>,
     /// Whether the window had focus last frame.
     focused: bool,
-    /// The mesh (project) the viewport anti-aliasing preference was last applied to.
-    aa_mesh_id: u64,
+    /// The project (`Session::project_id`) the viewport anti-aliasing preference was last
+    /// looked at; `None` before the first frame.
+    aa_project_id: Option<u64>,
     /// The outdated resources the last "changed on disk" notice named, so an unchanged set is not announced again
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) resources_notified: std::collections::BTreeSet<String>,
@@ -460,11 +461,16 @@ fn uses_wayland(ctx: &egui::Context) -> bool {
 }
 
 impl TextureCraftApp {
-    /// A new or opened project (a new mesh) takes the viewport anti-aliasing preference.
+    /// A new project takes the viewport anti-aliasing preference. A project opened from a file
+    /// keeps the `display.msaa` and `display.taa` it was saved with, and a changed mesh or UV
+    /// layout (a new `mesh_id` of the same project) leaves them alone: the preference never
+    /// overwrites a setting the user or an agent chose for this project.
     pub fn apply_viewport_aa(&mut self) {
-        if self.aa_mesh_id != self.session.mesh_id {
-            self.aa_mesh_id = self.session.mesh_id;
-            self.set_viewport_aa(self.ui.prefs.viewport_aa);
+        if self.aa_project_id != Some(self.session.project_id) {
+            self.aa_project_id = Some(self.session.project_id);
+            if self.session.path.is_none() {
+                self.set_viewport_aa(self.ui.prefs.viewport_aa);
+            }
         }
     }
 
@@ -482,6 +488,7 @@ impl TextureCraftApp {
         self.ui.prefs.viewport_aa = on;
     }
 
+    /// Set 4x multisampling and the idle temporal refinement together.
     fn set_viewport_aa(&mut self, on: bool) {
         let d = &mut self.session.doc.project.display;
         d.msaa = on;
@@ -590,7 +597,7 @@ impl TextureCraftApp {
             project_name_editor_opening: None,
             styled: None,
             focused: true,
-            aa_mesh_id: 0,
+            aa_project_id: None,
             #[cfg(not(target_arch = "wasm32"))]
             resources_notified: std::collections::BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]

@@ -756,8 +756,9 @@ Two display settings, both shown by `session.inspect` under `display` and set wi
 | `taa` | While the view is still, jittered frames are averaged (up to 16) for smoother edges and texture detail | Every frame is a single frame; no repaint while idle |
 
 The top-bar **AA** toggle (Viewport › Anti-aliasing, Alt+A) switches both together and is
-remembered as a preference: new and opened projects take it. The Display panel has a checkbox for
-each. `display.set {"msaa": false, "taa": false}` gives the same pixel-exact view to agents.
+remembered as a preference that a new project takes. A project opened from a file keeps the
+settings it was saved with, and editing its mesh or UV layout leaves them alone. The Display panel
+has a checkbox for each. `display.set {"msaa": false, "taa": false}` gives the same pixel-exact view to agents.
 
 Renders and screenshots taken through automation and Export image are single frames (no `taa`
 accumulation) and follow `msaa`. Path-traced Rendering mode antialiases by its own sample jitter
