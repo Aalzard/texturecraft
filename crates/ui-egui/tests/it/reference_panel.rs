@@ -123,3 +123,35 @@ fn a_closed_panel_stops_claiming_drops() {
     h.run_steps(6);
     assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_none(), "closed: no rectangle left behind");
 }
+
+/// Every "First/Second/Double use of ... ID" warning egui painted in the last frame (debug
+/// builds turn `warn_on_id_clash` on).
+fn id_clash_warnings(h: &Harness<'_, TextureCraftApp>) -> Vec<String> {
+    /// Collects the text of `shape` and its nested shapes into `out`.
+    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|c| texts(&c.shape, &mut out));
+    out.retain(|t| t.contains(" use of ") && t.contains(" ID "));
+    out
+}
+
+/// The panel with two references of the same name and the overlay sliders shown gives no
+/// widget id a second use (egui's "Second use of widget ID" warning).
+#[test]
+fn the_reference_panel_reuses_no_widget_id() {
+    let (mut h, id) = app_with_reference();
+    h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+    let s = &mut h.state_mut().session;
+    s.add_reference_bytes("picture.png", picture()).unwrap();
+    execute(s, "reference.overlay", &json!({"reference": id})).unwrap();
+    h.run_steps(6);
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_some(), "the panel was drawn");
+    let warnings = id_clash_warnings(&h);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
