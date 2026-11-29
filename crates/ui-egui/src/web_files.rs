@@ -76,7 +76,9 @@ fn apply_picked(app: &mut TextureCraftApp, picked: Vec<(String, Vec<u8>, Pick)>)
                 continue;
             }
 
-            Pick::Environment(project_id) | Pick::HighPoly(project_id) | Pick::Cage(project_id) | Pick::Reference(project_id) if project_id != app.session.project_id => {
+            Pick::Environment(project_id) | Pick::HighPoly(project_id) | Pick::Cage(project_id) | Pick::Reference(project_id)
+                if project_id != app.session.project_id =>
+            {
                 app.toast(tr("The project changed while the dialog was open, so nothing was done"), true);
                 continue;
             }

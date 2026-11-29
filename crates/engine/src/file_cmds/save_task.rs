@@ -55,6 +55,12 @@ impl SaveTask {
         }
         .map_err(fe)?;
 
-        Ok(SaveOutput { path: self.target.path, project_id: self.target.project_id, saved_revision: self.target.saved_revision, adopt: self.target.adopt, references: self.target.references })
+        Ok(SaveOutput {
+            path: self.target.path,
+            project_id: self.target.project_id,
+            saved_revision: self.target.saved_revision,
+            adopt: self.target.adopt,
+            references: self.target.references,
+        })
     }
 }

@@ -146,11 +146,11 @@ mod projection_kind;
 mod projection_preview;
 mod projector_outline;
 pub mod properties_popup;
-pub mod reference_images;
 mod property_sheet;
 mod query_field;
 mod rail_popup;
 mod reference;
+pub mod reference_images;
 pub mod render_mode;
 mod resolution_band;
 mod resource_panel;
@@ -1338,7 +1338,8 @@ impl eframe::App for TextureCraftApp {
         self.run_file_dialog_answers();
         web_files::poll(self);
         // An image dropped on the Reference panel is a reference image; the rest goes on
-        let dropped: Vec<_> = ctx.input(|input| input.raw.dropped_files.clone()).into_iter().filter(|file| !reference_images::take_drop(self, ctx, file)).collect();
+        let dropped: Vec<_> =
+            ctx.input(|input| input.raw.dropped_files.clone()).into_iter().filter(|file| !reference_images::take_drop(self, ctx, file)).collect();
 
         // A folder, a zip or several PBR maps dropped together open the PBR import dialog
         #[cfg(not(target_arch = "wasm32"))]

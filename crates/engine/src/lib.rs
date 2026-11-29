@@ -79,9 +79,9 @@ pub mod quick_mask;
 #[cfg(not(target_arch = "wasm32"))]
 mod reloaded_file;
 // Remembered file comparisons exist on native targets only
+pub mod reference_cmds;
 #[cfg(not(target_arch = "wasm32"))]
 mod resource_check;
-pub mod reference_cmds;
 pub mod resource_cmds;
 pub mod resource_state;
 pub mod resource_status;
