@@ -882,13 +882,60 @@ mod tests {
     fn projection_maps_camera_left_to_texels_and_culls_backfaces() {
         let canvas = projected_plane(Vec3::new(0.0, 4.0, 0.0), true, None);
         let at = |x: u32, y: u32| from_u16(canvas.alpha.get(x, y)[0]);
-        // Exactly one side of the middle row is under the image (the other half of the screen is empty).
-        let (a, b) = (at(8, 32), at(56, 32));
-        assert!((a > 0.99) != (b > 0.99), "only one half is projected: {a} {b}");
-        assert!(a.max(b) > 0.99 && a.min(b) < 0.01);
+        // The image covers the screen's left half. This camera looks down -Y with Z up, so its left is +X, which the plane's u runs toward.
+        let (low_u, high_u) = (at(8, 32), at(56, 32));
+        assert!(low_u < 0.01 && high_u > 0.99, "only the high-u side of the middle row is projected: {low_u} {high_u}");
         // From below the plane is a back face: nothing is painted; without culling it is.
         assert!(projected_plane(Vec3::new(0.0, -4.0, 0.0), true, None).dirty.is_empty());
         assert!(!projected_plane(Vec3::new(0.0, -4.0, 0.0), false, None).dirty.is_empty());
+    }
+
+    /// The view fade with equal bounds is a hard edge at that angle, and bounds in either order never divide by zero or give NaN
+    #[test]
+    fn view_weight_with_equal_or_reversed_bounds_stays_finite() {
+        let facing = |degrees: f32| degrees.to_radians().cos();
+        assert_eq!(view_weight(facing(60.0), true, (70.0, 70.0)), 1.0);
+        assert_eq!(view_weight(facing(80.0), true, (70.0, 70.0)), 0.0);
+        for bounds in [(0.0, 0.0), (90.0, 90.0), (80.0, 10.0), (0.0, 90.0)] {
+            for degrees in [0.0, 45.0, 89.9] {
+                let weight = view_weight(facing(degrees), true, bounds);
+                assert!((0.0..=1.0).contains(&weight), "{bounds:?} at {degrees}: {weight}");
+            }
+        }
+    }
+
+    /// A ground plane with a small sheet floating between it and an eye above it: the sheet hides the ground beneath it
+    fn plane_under_a_sheet(with_depth: bool) -> StrokeCanvas {
+        use texturecraft_compose::{Stencil, store::ImageRes};
+        let mut mesh = primitives::plane(2.0, 4);
+        let mut sheet = primitives::plane(1.0, 2);
+        sheet.positions.iter_mut().for_each(|position| position.y = 1.0);
+        // The sheet's texels go where the ground has none, so its own coverage can't be mistaken for the ground's
+        sheet.uvs.iter_mut().for_each(|uv| *uv = texturecraft_geom::glam::Vec2::ZERO);
+        mesh.append(&sheet);
+        let camera = texturecraft_geom::OrbitCamera { pitch: 89.0f32.to_radians(), distance: 4.0, ..Default::default() };
+        let eye = camera.eye();
+        let depth = EyeDepth::render(&mesh, &camera, 256, 256);
+        let gbuf = UvGBuffer::new(&mesh, 0, 64, 64);
+        let bvh = Bvh::new(&mesh);
+        let image = std::sync::Arc::new(ImageRes::new(1, 1, vec![[1.0; 4]], false));
+        let view_proj = camera.view_proj(1.0);
+        let stencil = Stencil { image, view_proj, center: [0.0, 0.0], half: [1.0, 1.0], rotation: 0.0, tile: false, colors: true };
+        let mut canvas = StrokeCanvas::new(64, 64);
+        let ctx =
+            ProjectCtx { mesh: &mesh, bvh: &bvh, gbuf: &gbuf, depth: with_depth.then_some(&depth), eye, backface_culling: false, angle_fade: (70.0, 85.0) };
+        project_coverage(&mut canvas, &ctx, &stencil);
+        canvas
+    }
+
+    #[test]
+    fn surfaces_hidden_behind_geometry_stay_clean_with_occlusion_only() {
+        let hidden = |canvas: &StrokeCanvas| from_u16(canvas.alpha.get(32, 32)[0]);
+        let open = |canvas: &StrokeCanvas| from_u16(canvas.alpha.get(4, 4)[0]);
+        let occluded = plane_under_a_sheet(true);
+        assert!(hidden(&occluded) < 0.01, "the ground under the sheet takes no paint: {}", hidden(&occluded));
+        assert!(open(&occluded) > 0.99, "the open ground does: {}", open(&occluded));
+        assert!(hidden(&plane_under_a_sheet(false)) > 0.99, "without occlusion the hidden ground is painted too");
     }
 
     #[test]
