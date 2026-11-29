@@ -38,7 +38,7 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, pos: egui::Pos2) {
 fn app_with_reference() -> (Harness<'static, TextureCraftApp>, u64) {
     let mut session = Session::new_project("t", texturecraft_engine::geom::primitives::builtin("sphere").unwrap(), "builtin:sphere", None, 256).unwrap();
     let id = session.add_reference_bytes("picture.png", picture()).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(5);
     (h, id)
@@ -98,4 +98,15 @@ fn reference_snapshot() {
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(8);
     h.render().unwrap().save(dir.join("reference-panel.png")).unwrap();
+}
+
+/// Once the panel is closed it no longer claims the area it used to cover, so a file dropped there
+/// goes to the normal drop handler (a project or mesh opens instead of failing as an image).
+#[test]
+fn a_closed_panel_stops_claiming_drops() {
+    let (mut h, _) = app_with_reference();
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_some(), "drawn while open");
+    h.state_mut().ui.dock.close(Panel::Reference);
+    h.run_steps(6);
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_none(), "closed: no rectangle left behind");
 }

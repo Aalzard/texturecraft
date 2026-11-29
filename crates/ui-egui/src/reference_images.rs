@@ -23,6 +23,24 @@ use crate::widgets::{chip, icon_button, slider_edit};
 /// Averaging radius (source pixels) of the sample choices.
 const SAMPLES: [(&str, f32); 4] = [(n_("Point sample"), 0.0), (n_("3 x 3 average"), 1.0), (n_("5 x 5 average"), 2.0), (n_("9 x 9 average"), 4.0)];
 
+/// Side of the panel's icon buttons, in points.
+const BUTTON_SIDE: f32 = 24.0;
+/// Zoom limits of the panel's image, as multiples of the fit-to-panel size: 5 % to see a large
+/// photo whole, 64x to inspect single pixels of a 4K one.
+const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.05..=64.0;
+/// Scroll points that count as one wheel notch when mapped to zoom: a pinch gesture reports a
+/// zoom factor around 1.0, scaled by this to share the wheel's exponent.
+const PINCH_TO_SCROLL: f32 = 200.0;
+/// Zoom per scroll point (`exp(scroll * this)`: about 1.5x for a 100-point wheel notch).
+const ZOOM_PER_SCROLL_POINT: f32 = 0.004;
+/// The colour read-out's size and its inset from the image's bottom-left corner, in points.
+const READOUT_SIZE: Vec2 = vec2(86.0, 20.0);
+const READOUT_INSET: Vec2 = vec2(6.0, -26.0);
+/// The pinned overlay's slider ranges: position as a fraction of the 3D view (a little off-screen
+/// is allowed so an image can be tucked into a corner), and size as a fraction of the view height.
+const POSITION_RANGE: std::ops::RangeInclusive<f32> = -0.5..=1.5;
+const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=3.0;
+
 /// What the panel remembers while the app runs (not saved with the project).
 #[derive(Clone)]
 struct PanelState {
@@ -35,15 +53,18 @@ struct PanelState {
 }
 
 impl Default for PanelState {
+    /// Nothing selected, fitted, embedding new images, point sampling.
     fn default() -> Self {
         PanelState { selected: None, zoom: 1.0, pan: Vec2::ZERO, link: false, sample: 0 }
     }
 }
 
+/// The egui memory key of the panel's [`PanelState`].
 fn state_id() -> Id {
     Id::unique("texturecraft-reference-panel")
 }
 
+/// The egui memory key of the rectangle the panel drew in, with its frame number.
 fn rect_id() -> Id {
     Id::unique("texturecraft-reference-panel-rect")
 }
@@ -122,6 +143,7 @@ pub(crate) fn select(id: u64) {
 /// The reference to select on the next frame.
 static PENDING: Mutex<Option<u64>> = Mutex::new(None);
 
+/// Ask for image files with the file dialog (Add button); they are added when it answers.
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_files(app: &mut TextureCraftApp, link: bool) {
     use crate::file_dialogs::{Bound, FileDialog};
@@ -130,7 +152,7 @@ fn choose_files(app: &mut TextureCraftApp, link: bool) {
 
 /// Paste an image from the clipboard (or an image file's path copied as text).
 #[cfg(not(target_arch = "wasm32"))]
-fn paste(app: &mut TextureCraftApp) {
+fn paste(app: &mut TextureCraftApp, link: bool) {
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(c) => c,
         Err(e) => return app.toast(trf("The clipboard isn't available: {error}", &[("error", &e)]), true),
@@ -151,14 +173,29 @@ fn paste(app: &mut TextureCraftApp) {
     }
     let path = clipboard.get_text().ok().map(|t| std::path::PathBuf::from(t.trim().trim_start_matches("file://")));
     match path.filter(|p| p.is_file()) {
-        Some(p) => add_files(app, &[p], false),
+        Some(p) => add_files(app, &[p], link),
         None => app.toast(tr("The clipboard has no image."), true),
     }
 }
 
-/// Where the Reference panel was drawn last frame.
+/// Whether a rectangle stored at frame `drawn` still describes the panel at frame `now`: the
+/// panel stores it while it draws, so a panel that was closed or hidden stops counting after one
+/// frame (a frame can end before the panel's own turn, hence one frame of slack).
+fn rect_is_current(drawn: u64, now: u64) -> bool {
+    now.saturating_sub(drawn) <= 1
+}
+
+/// Where the Reference panel was drawn last frame (`None` once it is closed or hidden).
 pub fn panel_rect(ctx: &egui::Context) -> Option<Rect> {
-    ctx.data(|d| d.get_temp::<Rect>(rect_id()))
+    let (rect, drawn) = ctx.data(|d| d.get_temp::<(Rect, u64)>(rect_id()))?;
+    rect_is_current(drawn, ctx.cumulative_frame_nr()).then_some(rect)
+}
+
+/// Is `path` a file the panel can take as an image (by its extension)? Anything else dropped on
+/// the panel is left for the normal handler, which opens projects and meshes.
+fn is_image_file(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    crate::web_files::IMAGE_EXTS.contains(&ext.as_str())
 }
 
 /// Is the pointer over the Reference panel (as of the last frame)?
@@ -169,12 +206,11 @@ fn over_panel(ctx: &egui::Context) -> bool {
 /// A file dropped on the window while the pointer is over the Reference panel belongs to the
 /// panel: true (and the file is added) when so.
 pub fn take_drop(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::DroppedFileHandle) -> bool {
-    if !over_panel(ctx) {
+    if !over_panel(ctx) || !is_image_file(file.path()) {
         return false;
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = ctx;
         let link = ctx.data(|d| d.get_temp::<PanelState>(state_id())).unwrap_or_default().link;
         add_files(app, &[file.path().to_path_buf()], link);
     }
@@ -188,11 +224,15 @@ pub fn take_drop(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::Dr
 // ---------------------------------------------------------------------------------------------
 // The panel
 
+/// The Reference panel: the image list, the edit buttons, the pinned overlay's sliders and the
+/// zoomable picture to pick colours from.
 pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let tk = Tokens::get(&ctx);
     let mut st = ctx.data(|d| d.get_temp::<PanelState>(state_id())).unwrap_or_default();
-    ctx.data_mut(|d| d.insert_temp(rect_id(), ui.max_rect()));
+    // Read the frame number before taking the data lock: asking the context inside it deadlocks
+    let drawn_at = (ui.max_rect(), ctx.cumulative_frame_nr());
+    ctx.data_mut(|d| d.insert_temp(rect_id(), drawn_at));
     if let Some(id) = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take() {
         st.selected = Some(id);
         st.zoom = 1.0;
@@ -213,7 +253,7 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if icon_button(ui, ic::PLUS, tr("Add reference images"), false, 24.0).clicked() {
+        if icon_button(ui, ic::PLUS, tr("Add reference images"), false, BUTTON_SIDE).clicked() {
             #[cfg(not(target_arch = "wasm32"))]
             choose_files(app, st.link);
             #[cfg(target_arch = "wasm32")]
@@ -221,8 +261,8 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if icon_button(ui, ic::CLIPBOARD, tr("Paste an image from the clipboard"), false, 24.0).clicked() {
-                paste(app);
+            if icon_button(ui, ic::CLIPBOARD, tr("Paste an image from the clipboard"), false, BUTTON_SIDE).clicked() {
+                paste(app, st.link);
             }
             if chip(ui, tr("Link files"), st.link)
                 .on_hover_text(tr("Keep a link to the file (a path next to the project) instead of a copy inside the project."))
@@ -261,26 +301,28 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let pinned = app.session.doc.project.reference_overlay.reference == Some(sel.id);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if icon_button(ui, ic::FLIP_HORIZONTAL, tr("Flip horizontally"), sel.flip_h, 24.0).clicked() {
+        if icon_button(ui, ic::FLIP_HORIZONTAL, tr("Flip horizontally"), sel.flip_h, BUTTON_SIDE).clicked() {
             app.run("reference.set", json!({"id": sel.id, "flipH": !sel.flip_h}));
         }
-        if icon_button(ui, ic::FLIP_VERTICAL, tr("Flip vertically"), sel.flip_v, 24.0).clicked() {
+        if icon_button(ui, ic::FLIP_VERTICAL, tr("Flip vertically"), sel.flip_v, BUTTON_SIDE).clicked() {
             app.run("reference.set", json!({"id": sel.id, "flipV": !sel.flip_v}));
         }
-        if icon_button(ui, ic::CIRCLE_HALF, tr("Grayscale"), sel.grayscale, 24.0).clicked() {
+        if icon_button(ui, ic::CIRCLE_HALF, tr("Grayscale"), sel.grayscale, BUTTON_SIDE).clicked() {
             app.run("reference.set", json!({"id": sel.id, "grayscale": !sel.grayscale}));
         }
-        if icon_button(ui, ic::PUSH_PIN, tr("Pin over the 3D view"), pinned, 24.0).clicked() {
+        if icon_button(ui, ic::PUSH_PIN, tr("Pin over the 3D view"), pinned, BUTTON_SIDE).clicked() {
             app.run("reference.overlay", json!({"reference": if pinned { None } else { Some(sel.id) }}));
         }
-        if icon_button(ui, ic::MAGNIFYING_GLASS, tr("Fit in the panel"), false, 24.0).clicked() {
+        if icon_button(ui, ic::MAGNIFYING_GLASS, tr("Fit in the panel"), false, BUTTON_SIDE).clicked() {
             st.zoom = 1.0;
             st.pan = Vec2::ZERO;
         }
-        if app.session.reference_error(sel.id).is_some() && icon_button(ui, ic::ARROWS_CLOCKWISE, tr("Read the file again"), false, 24.0).clicked() {
+        // A linked file may have changed on disk, and a failed one may be back
+        let rereadable = app.session.reference_error(sel.id).is_some() || matches!(sel.source, ReferenceSource::Linked { .. });
+        if rereadable && icon_button(ui, ic::ARROWS_CLOCKWISE, tr("Read the file again"), false, BUTTON_SIDE).clicked() {
             app.run("reference.reload", json!({"id": sel.id}));
         }
-        if icon_button(ui, ic::TRASH, tr("Remove this reference"), false, 24.0).clicked() {
+        if icon_button(ui, ic::TRASH, tr("Remove this reference"), false, BUTTON_SIDE).clicked() {
             app.run("reference.remove", json!({"id": sel.id}));
         }
     });
@@ -291,9 +333,9 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
         let o = app.session.doc.project.reference_overlay.clone();
         for (label, key, mut v, range) in [
             (tr("Opacity"), "opacity", o.opacity, 0.0..=1.0),
-            (tr("Position X"), "x", o.center[0], -0.5..=1.5),
-            (tr("Position Y"), "y", o.center[1], -0.5..=1.5),
-            (tr("Size"), "scale", o.scale, 0.05..=3.0),
+            (tr("Position X"), "x", o.center[0], POSITION_RANGE),
+            (tr("Position Y"), "y", o.center[1], POSITION_RANGE),
+            (tr("Size"), "scale", o.scale, SIZE_RANGE),
         ] {
             if let Some(merge) = slider_edit(ui, label, &mut v, range, 2) {
                 app.run("reference.overlay", json!({ key: v, "merge": merge }));
@@ -316,10 +358,10 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
             let (iw, ih) = (image.width as f32, image.height as f32);
             let fit = (rect.width() / iw).min(rect.height() / ih).max(1e-4);
             if resp.hovered() {
-                let scroll = ctx.input(|i| i.smooth_scroll_delta.y + (i.zoom_delta() - 1.0) * 200.0);
+                let scroll = ctx.input(|i| i.smooth_scroll_delta.y + (i.zoom_delta() - 1.0) * PINCH_TO_SCROLL);
                 if let (true, Some(p)) = (scroll != 0.0, resp.hover_pos()) {
-                    let f = (scroll * 0.004).exp();
-                    let zoom = (st.zoom * f).clamp(0.05, 64.0);
+                    let f = (scroll * ZOOM_PER_SCROLL_POINT).exp();
+                    let zoom = (st.zoom * f).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
                     let f = zoom / st.zoom;
                     let from_center = p - rect.center();
                     st.pan = from_center - (from_center - st.pan) * f;
@@ -347,7 +389,7 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
                     let srgb = texturecraft_engine::texel::linear_to_srgb;
                     let swatch =
                         Color32::from_rgb((srgb(linear[0]) * 255.0 + 0.5) as u8, (srgb(linear[1]) * 255.0 + 0.5) as u8, (srgb(linear[2]) * 255.0 + 0.5) as u8);
-                    let tag = Rect::from_min_size(rect.left_bottom() + vec2(6.0, -26.0), vec2(86.0, 20.0));
+                    let tag = Rect::from_min_size(rect.left_bottom() + READOUT_INSET, READOUT_SIZE);
                     painter.rect(tag, 4.0, tk.panel, Stroke::new(1.0, tk.button_border), egui::StrokeKind::Inside);
                     painter.rect_filled(Rect::from_min_size(tag.min + vec2(3.0, 3.0), vec2(14.0, 14.0)), 3.0, swatch);
                     painter.text(tag.left_center() + vec2(22.0, 0.0), egui::Align2::LEFT_CENTER, c, egui::FontId::monospace(11.0), tk.text_strong);
@@ -370,4 +412,37 @@ pub fn panel(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     }
     ctx.data_mut(|d| d.insert_temp(state_id(), st));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// A stored rectangle counts for the frame it was drawn in and the next, not for ever.
+    #[test]
+    fn a_panel_rectangle_expires_after_one_frame() {
+        assert!(rect_is_current(10, 10));
+        assert!(rect_is_current(10, 11));
+        assert!(!rect_is_current(10, 12));
+        assert!(!rect_is_current(10, 5_000));
+        assert!(rect_is_current(11, 10), "a clock that did not move forward is not an expiry");
+    }
+
+    /// Only images are the panel's: projects, meshes and files without an extension go to the normal handler.
+    #[test]
+    fn only_image_files_are_taken_by_the_panel() {
+        for yes in ["a.png", "B.JPG", "dir/c.webp", "d.exr"] {
+            assert!(is_image_file(Path::new(yes)), "{yes}");
+        }
+        for no in ["model.tcraft", "mesh.obj", "scene.glb", "noext", "archive.zip", ""] {
+            assert!(!is_image_file(Path::new(no)), "{no}");
+        }
+    }
+
+    /// The zoom range brackets 1.0, the fit-to-panel size the panel resets to.
+    #[test]
+    fn the_zoom_range_is_ordered() {
+        assert!(ZOOM_RANGE.start() < &1.0 && &1.0 < ZOOM_RANGE.end());
+    }
 }
