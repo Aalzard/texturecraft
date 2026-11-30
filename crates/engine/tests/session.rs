@@ -1156,6 +1156,19 @@ fn project_whole_image_params_change_what_is_painted() {
 }
 
 #[test]
+fn project_whole_image_with_zero_opacity_leaves_the_document_unchanged() {
+    let mut s = session_with_stencil();
+    execute(&mut s, "layer.add.fill", &json!({"color": "#ffffff"})).unwrap();
+    s.target = texturecraft_engine::StackTarget::Mask;
+    execute(&mut s, "tool.brush", &json!({"opacity": 0})).unwrap();
+    let (before, steps) = (s.doc.project.clone(), s.history_labels().len());
+    let error = execute(&mut s, "tool.stencil.project", &Value::Null).unwrap_err();
+    assert!(error.to_string().contains("opacity"), "{error}");
+    assert!(s.doc.project == before, "no mask or paint effect is left behind");
+    assert_eq!(s.history_labels().len(), steps, "no undo step is recorded");
+}
+
+#[test]
 fn project_whole_image_into_a_mask_paints_the_images_gray() {
     let mut s = session_with_stencil();
     execute(&mut s, "layer.add.fill", &json!({"color": "#ffffff"})).unwrap();

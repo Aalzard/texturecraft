@@ -363,6 +363,8 @@ pub struct ProjectCtx<'a> {
     pub gbuf: &'a UvGBuffer,
     /// Camera visibility (None projects onto hidden surfaces too).
     pub depth: Option<&'a EyeDepth>,
+    /// Direction to an orthographic camera (parallel rays), independent of `depth`; None for a perspective camera.
+    pub orthographic_to_eye: Option<Vec3>,
     pub eye: Vec3,
     pub backface_culling: bool,
     /// Angle fade from/to in degrees.
@@ -394,7 +396,10 @@ pub fn project_coverage(canvas: &mut StrokeCanvas, ctx: &ProjectCtx, stencil: &t
         if stencil.sample_world(surface.pos).is_none() {
             return 0.0;
         }
-        let to_eye = ctx.depth.and_then(|depth| depth.orthographic_to_eye).unwrap_or_else(|| (ctx.eye - surface.pos).try_normalize().unwrap_or(surface.nrm));
+        let to_eye = ctx
+            .orthographic_to_eye
+            .or_else(|| ctx.depth.and_then(|depth| depth.orthographic_to_eye))
+            .unwrap_or_else(|| (ctx.eye - surface.pos).try_normalize().unwrap_or(surface.nrm));
         let facing = surface.nrm.dot(to_eye);
         if ctx.backface_culling && facing <= 0.0 {
             return 0.0;
@@ -873,7 +878,7 @@ mod tests {
         let stencil = Stencil { image, view_proj, center: [-0.5, 0.0], half: [0.5, 1.0], rotation: 0.0, tile: false, colors: true };
         let mut canvas = StrokeCanvas::new(64, 64);
         let bvh = Bvh::new(&m);
-        let ctx = ProjectCtx { mesh: &m, bvh: &bvh, gbuf: &g, depth, eye, backface_culling: culling, angle_fade: (70.0, 85.0) };
+        let ctx = ProjectCtx { mesh: &m, bvh: &bvh, gbuf: &g, depth, orthographic_to_eye: None, eye, backface_culling: culling, angle_fade: (70.0, 85.0) };
         project_coverage(&mut canvas, &ctx, &stencil);
         canvas
     }
@@ -922,8 +927,16 @@ mod tests {
         let view_proj = camera.view_proj(1.0);
         let stencil = Stencil { image, view_proj, center: [0.0, 0.0], half: [1.0, 1.0], rotation: 0.0, tile: false, colors: true };
         let mut canvas = StrokeCanvas::new(64, 64);
-        let ctx =
-            ProjectCtx { mesh: &mesh, bvh: &bvh, gbuf: &gbuf, depth: with_depth.then_some(&depth), eye, backface_culling: false, angle_fade: (70.0, 85.0) };
+        let ctx = ProjectCtx {
+            mesh: &mesh,
+            bvh: &bvh,
+            gbuf: &gbuf,
+            depth: with_depth.then_some(&depth),
+            orthographic_to_eye: None,
+            eye,
+            backface_culling: false,
+            angle_fade: (70.0, 85.0),
+        };
         project_coverage(&mut canvas, &ctx, &stencil);
         canvas
     }
@@ -936,6 +949,33 @@ mod tests {
         assert!(hidden(&occluded) < 0.01, "the ground under the sheet takes no paint: {}", hidden(&occluded));
         assert!(open(&occluded) > 0.99, "the open ground does: {}", open(&occluded));
         assert!(hidden(&plane_under_a_sheet(false)) > 0.99, "without occlusion the hidden ground is painted too");
+    }
+
+    /// Texels of a tilted plane the projection paints, seen by an eye far to its side with the given
+    /// parallel-ray direction (an orthographic camera) and no depth buffer (occlusion off)
+    fn tilted_plane_painted(orthographic_to_eye: Option<Vec3>) -> usize {
+        use texturecraft_compose::{Stencil, store::ImageRes};
+        let mut plane = primitives::plane(2.0, 4);
+        plane.normals.fill(Vec3::new(0.5, 1.0, 0.0).normalize());
+        let camera = texturecraft_geom::OrbitCamera { pitch: 89.0f32.to_radians(), distance: 4.0, ..Default::default() };
+        let gbuf = UvGBuffer::new(&plane, 0, 64, 64);
+        let bvh = Bvh::new(&plane);
+        let image = std::sync::Arc::new(ImageRes::new(1, 1, vec![[1.0; 4]], false));
+        let stencil = Stencil { image, view_proj: camera.view_proj(1.0), center: [0.0, 0.0], half: [1.0, 1.0], rotation: 0.0, tile: false, colors: true };
+        let mut canvas = StrokeCanvas::new(64, 64);
+        // A perspective eye placed to the side would see this plane edge-on or from behind
+        let eye = Vec3::new(-4.0, 1.0, 0.0);
+        let ctx = ProjectCtx { mesh: &plane, bvh: &bvh, gbuf: &gbuf, depth: None, orthographic_to_eye, eye, backface_culling: true, angle_fade: (70.0, 85.0) };
+        project_coverage(&mut canvas, &ctx, &stencil);
+        canvas.dirty.len()
+    }
+
+    /// An orthographic camera's parallel rays pick the facing test even when occlusion is off and
+    /// there is no depth buffer to carry the direction
+    #[test]
+    fn orthographic_direction_does_not_need_the_depth_buffer() {
+        assert_eq!(tilted_plane_painted(None), 0, "the perspective eye sees the plane from behind");
+        assert!(tilted_plane_painted(Some(Vec3::Y)) > 0, "parallel rays from above face the plane");
     }
 
     #[test]

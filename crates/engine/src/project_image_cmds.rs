@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Project whole image",
         [],
         None,
-        "{viewport?: [w,h] pixels, 16..16384 a side (default the session view), backfaceCulling?: bool (default the brush's), angleFade?: [from, to] degrees (default the brush's), occlusion?: bool (default true: hidden surfaces stay clean)} — bakes the stencil (tool.stencil) from the current camera onto the surface into the selected layer or mask, one undo step; baseColorOnly (tool.stencil) limits it to the base color",
+        "{viewport?: [w,h] (pixels, 16..16384 a side; default the session view), backfaceCulling?: bool (default the brush's), angleFade?: [from, to] degrees (default the brush's), occlusion?: bool (default true: hidden surfaces stay clean)} — bakes the stencil (tool.stencil) from the current camera onto the surface into the selected layer or mask, one undo step; baseColorOnly (tool.stencil) limits it to the base color",
         always,
         project
     )]
@@ -107,13 +107,19 @@ fn project(s: &mut Session, p: &Value) -> Result<Value> {
     let mesh = s.mesh.clone();
     let bvh = s.bvh.clone();
     let eye = s.camera.eye();
-    let ctx = ProjectCtx { mesh: &mesh, bvh: &bvh, gbuf: &gbuf, depth: depth.as_deref(), eye, backface_culling: culling, angle_fade: fade };
+    let orthographic_to_eye = s.camera.ortho.then(|| -s.camera.forward());
+    let ctx =
+        ProjectCtx { mesh: &mesh, bvh: &bvh, gbuf: &gbuf, depth: depth.as_deref(), orthographic_to_eye, eye, backface_culling: culling, angle_fade: fade };
     project_coverage(&mut canvas, &ctx, &stencil);
     if canvas.dirty.is_empty() {
         return Err(EngineError::Other("the image does not cover any visible surface from this camera".into()));
     }
-    let size = (canvas.alpha.width(), canvas.alpha.height());
     let opacity = s.tool.brush.opacity;
+    // Nothing would be painted, so refuse before `paint_target` adds a mask or paint effect
+    if opacity <= 0.0 {
+        return Err(EngineError::Other("the brush opacity is 0, so the projection would paint nothing".into()));
+    }
+    let size = (canvas.alpha.width(), canvas.alpha.height());
     let base_color_only = s.tool.stencil.as_ref().is_some_and(|st| st.base_color_only);
     let tiles = canvas.dirty.len();
     s.edit("Project whole image", |s| {
@@ -173,5 +179,13 @@ mod tests {
             let error = viewport_param(&bad).unwrap_err().to_string();
             assert!(error.contains(COMMAND) && error.contains("viewport"), "{bad}: {error}");
         }
+    }
+
+    /// Every parameter is optional, so a key can run the command: the viewport bounds must sit
+    /// inside the parameter's own description, not become a top-level entry that looks required.
+    #[test]
+    fn the_projection_can_be_bound_to_a_key() {
+        let specs = specs();
+        assert!(specs.iter().all(CommandSpec::bindable), "tool.stencil.project has only optional params");
     }
 }
