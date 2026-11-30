@@ -1488,6 +1488,8 @@ mod reference_overlay_tests {
         let reference =
             |id| Reference { id, name: "r".into(), source: ReferenceSource::Linked { path: "r.png".into() }, flip_h: false, flip_v: false, grayscale: false };
         let mut project = Project::new("p", "builtin:plane");
+        // The counter is above every id, so only the repeat or the count can fail
+        project.next_id = MAX_REFERENCES as u64 + 10;
         project.references = vec![reference(1), reference(1)];
         assert!(project.validate().is_err(), "a repeated id");
         project.references = (0..=MAX_REFERENCES as u64).map(reference).collect();
