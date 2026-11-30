@@ -1,7 +1,7 @@
 //! The Reference panel: it draws with images, a missing file and a pinned overlay, and a click on
 //! the image picks that colour into the brush.
 //!
-//! `TC_UI_SNAPSHOTS=<dir> cargo test -p texturecraft-ui-egui --release --test reference_panel -- --ignored`
+//! `TC_UI_SNAPSHOTS=<dir> cargo test -p texturecraft-ui-egui --release --test it reference_panel -- --ignored`
 //! writes a picture of the window with the panel and the overlay (needs a GPU adapter).
 
 use egui_kittest::Harness;
@@ -26,6 +26,7 @@ fn picture() -> Vec<u8> {
     out
 }
 
+/// Move to `pos` and click there with the primary button.
 fn click(h: &mut Harness<'_, TextureCraftApp>, pos: egui::Pos2) {
     h.hover_at(pos);
     h.run_steps(1);
@@ -35,19 +36,24 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, pos: egui::Pos2) {
     }
 }
 
+/// The app on a sphere project with one reference, the Reference panel focused, and its id.
 fn app_with_reference() -> (Harness<'static, TextureCraftApp>, u64) {
     let mut session = Session::new_project("t", texturecraft_engine::geom::primitives::builtin("sphere").unwrap(), "builtin:sphere", None, 256).unwrap();
     let id = session.add_reference_bytes("picture.png", picture()).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(5);
     (h, id)
 }
 
+/// A click on the image picks its colour for the brush.
 #[test]
 fn a_click_on_the_image_picks_its_colour_for_the_brush() {
     let (mut h, id) = app_with_reference();
-    let rect = texturecraft_ui_egui::reference::panel_rect(&h.ctx).expect("the panel was drawn");
+    let rect = texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).expect("the panel was drawn");
     let before = h.state().session.tool.values[&texturecraft_engine::core::Channel::BaseColor];
     click(&mut h, rect.center() - egui::vec2(40.0, 0.0));
     h.run_steps(3);
@@ -62,6 +68,7 @@ fn a_click_on_the_image_picks_its_colour_for_the_brush() {
     assert!((grey - 0.2158).abs() < 1e-3, "{grey}");
 }
 
+/// The panel and overlay draw with every kind of reference.
 #[test]
 fn the_panel_and_overlay_draw_with_every_kind_of_reference() {
     let (mut h, id) = app_with_reference();
@@ -86,6 +93,7 @@ fn the_panel_and_overlay_draw_with_every_kind_of_reference() {
     assert_eq!(h.state().session.doc.project.references.len(), 1);
 }
 
+/// Writes a picture of the window with the panel and the overlay (see the module docs; needs a GPU).
 #[test]
 #[ignore]
 fn reference_snapshot() {
@@ -94,8 +102,56 @@ fn reference_snapshot() {
     let mut session = texturecraft_engine::sample_session(512, 64).unwrap();
     let id = session.add_reference_bytes("picture.png", picture()).unwrap();
     execute(&mut session, "reference.overlay", &json!({"reference": id, "opacity": 0.5, "x": 0.5, "y": 0.5, "scale": 0.35})).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_pixels_per_point(1.0).wgpu().build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .wgpu()
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(Panel::Reference);
     h.run_steps(8);
     h.render().unwrap().save(dir.join("reference-panel.png")).unwrap();
+}
+
+/// Once the panel is closed it no longer claims the area it used to cover, so a file dropped there
+/// goes to the normal drop handler (a project or mesh opens instead of failing as an image).
+#[test]
+fn a_closed_panel_stops_claiming_drops() {
+    let (mut h, _) = app_with_reference();
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_some(), "drawn while open");
+    h.state_mut().ui.dock.close(Panel::Reference);
+    h.run_steps(6);
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_none(), "closed: no rectangle left behind");
+}
+
+/// Every "First/Second/Double use of ... ID" warning egui painted in the last frame (debug
+/// builds turn `warn_on_id_clash` on).
+fn id_clash_warnings(h: &Harness<'_, TextureCraftApp>) -> Vec<String> {
+    /// Collects the text of `shape` and its nested shapes into `out`.
+    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|c| texts(&c.shape, &mut out));
+    out.retain(|t| t.contains(" use of ") && t.contains(" ID "));
+    out
+}
+
+/// The panel with two references of the same name and the overlay sliders shown gives no
+/// widget id a second use (egui's "Second use of widget ID" warning).
+#[test]
+fn the_reference_panel_reuses_no_widget_id() {
+    let (mut h, id) = app_with_reference();
+    h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+    let s = &mut h.state_mut().session;
+    s.add_reference_bytes("picture.png", picture()).unwrap();
+    execute(s, "reference.overlay", &json!({"reference": id})).unwrap();
+    h.run_steps(6);
+    assert!(texturecraft_ui_egui::reference_images::panel_rect(&h.ctx).is_some(), "the panel was drawn");
+    let warnings = id_clash_warnings(&h);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -7,10 +7,12 @@ use texturecraft_engine::core::{Channel, Project};
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
 
+/// A project on a plane with no references.
 fn session() -> Session {
     Session::new_project("t", primitives::builtin("plane").unwrap(), "builtin:plane", None, 128).unwrap()
 }
 
+/// A `w` x `h` PNG whose pixel at (x, y) is `f(x, y)`.
 fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y)));
     let mut out = Vec::new();
@@ -23,6 +25,7 @@ fn two_tone() -> Vec<u8> {
     png(4, 2, |x, _| if x < 2 { [255, 0, 0, 255] } else { [128, 128, 128, 255] })
 }
 
+/// A fresh scratch folder for one test.
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tc_reference_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -30,10 +33,12 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// The references `reference.list` reports.
 fn list(s: &mut Session) -> Vec<Value> {
     execute(s, "reference.list", &Value::Null).unwrap()["references"].as_array().unwrap().clone()
 }
 
+/// Embedded references round trip with the project.
 #[test]
 fn embedded_references_round_trip_with_the_project() {
     let mut s = session();
@@ -60,6 +65,7 @@ fn embedded_references_round_trip_with_the_project() {
     assert!(execute(&mut back, "resource.list", &Value::Null).unwrap().as_array().unwrap().is_empty(), "not listed as an imported resource");
 }
 
+/// Projects without references load and stay clean.
 #[test]
 fn projects_without_references_load_and_stay_clean() {
     let s = session();
@@ -72,6 +78,7 @@ fn projects_without_references_load_and_stay_clean() {
     assert!(back.doc.project.references.is_empty());
 }
 
+/// Removing and undoing.
 #[test]
 fn removing_and_undoing() {
     let mut s = session();
@@ -87,6 +94,7 @@ fn removing_and_undoing() {
     assert_eq!(s.doc.project.reference_overlay.reference, Some(id));
 }
 
+/// Picking sets the brush color in linear light.
 #[test]
 fn picking_sets_the_brush_color_in_linear_light() {
     let mut s = session();
@@ -110,6 +118,7 @@ fn picking_sets_the_brush_color_in_linear_light() {
     }
 }
 
+/// Corrupt images are refused or flagged never a panic.
 #[test]
 fn corrupt_images_are_refused_or_flagged_never_a_panic() {
     let mut s = session();
@@ -131,6 +140,7 @@ fn corrupt_images_are_refused_or_flagged_never_a_panic() {
     back.to_project_bytes().unwrap();
 }
 
+/// Linked references use paths relative to the project and survive missing files.
 #[test]
 fn linked_references_use_paths_relative_to_the_project_and_survive_missing_files() {
     let dir = scratch("linked");
@@ -184,6 +194,7 @@ fn linked_references_use_paths_relative_to_the_project_and_survive_missing_files
     let _ = std::fs::remove_dir_all(&moved);
 }
 
+/// Saving in another folder keeps linked paths working.
 #[test]
 fn saving_in_another_folder_keeps_linked_paths_working() {
     let dir = scratch("saveas");
@@ -208,6 +219,7 @@ fn saving_in_another_folder_keeps_linked_paths_working() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A project file cannot make a headless session read files.
 #[test]
 fn a_project_file_cannot_make_a_headless_session_read_files() {
     let dir = scratch("headless");
@@ -223,6 +235,7 @@ fn a_project_file_cannot_make_a_headless_session_read_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Hostile params are errors.
 #[test]
 fn hostile_params_are_errors() {
     let mut s = session();
@@ -252,6 +265,7 @@ fn hostile_params_are_errors() {
     assert!(s.add_reference_bytes("a.png", two_tone()).is_err());
 }
 
+/// References and the overlay never reach an export.
 #[test]
 fn references_and_the_overlay_never_reach_an_export() {
     let export = |s: &mut Session| -> Vec<(String, Vec<u8>)> {
@@ -267,4 +281,170 @@ fn references_and_the_overlay_never_reach_an_export() {
     let id = plain.add_reference_bytes("a.png", two_tone()).unwrap();
     execute(&mut plain, "reference.overlay", &json!({"reference": id, "opacity": 1.0, "scale": 2.0})).unwrap();
     assert_eq!(export(&mut plain), before);
+}
+
+/// A user image that happens to be named `reference.png` is an ordinary asset: it is listed, decoded,
+/// kept by "remove unused" when a layer uses it, and survives a save and load.
+#[test]
+fn an_image_named_reference_png_stays_an_ordinary_asset() {
+    let mut s = session();
+    let name = s.import_resource_bytes("reference.png", two_tone()).unwrap();
+    assert_eq!(name, "reference.png");
+    assert!(s.images.contains_key("reference.png"), "decoded as an image");
+    let listed = execute(&mut s, "resource.list", &Value::Null).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "listed: {listed}");
+
+    // After a save and load it is still an image (the old prefix test skipped it)
+    let back = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(back.images.contains_key("reference.png"), "decoded again after load");
+
+    // A real reference next to it is hidden from the list; the asset is not
+    let id = s.add_reference_bytes("wood.png", two_tone()).unwrap();
+    let listed = execute(&mut s, "resource.list", &Value::Null).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "only the asset: {listed}");
+    execute(&mut s, "file.removeUnused", &Value::Null).unwrap();
+    assert!(s.reference_image(id).is_some(), "the reference keeps its copy");
+    assert!(!s.doc.resources.contains_key("reference.png"), "the unused asset is swept like any other");
+}
+
+/// Opening a project whose references are linked must not log "not read in this session" for them:
+/// the app reads them right after, and a headless session reports the status instead.
+#[test]
+fn opening_a_project_with_linked_references_logs_no_false_errors() {
+    let dir = scratch("false_log");
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    let project = dir.join("p.tcraft");
+    let mut s = session();
+    s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+
+    let open = texturecraft_engine::file_cmds::open_path(&project.display().to_string()).unwrap();
+    assert!(open.log.iter().all(|l| !l.contains("not read in this session")), "{:?}", open.log);
+    assert_eq!(open.reference_image(open.doc.project.references[0].id).map(|i| i.width), Some(4));
+
+    let headless = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(headless.log.iter().all(|l| !l.contains("not read in this session")), "{:?}", headless.log);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A resource already holding the name a new embedded copy would take is not overwritten.
+#[test]
+fn a_new_embedded_copy_never_overwrites_a_resource_of_the_same_name() {
+    let mut s = session();
+    let next = s.doc.project.next_id;
+    let taken = format!("reference.{next}.pic.png");
+    s.doc.resources.insert(taken.clone(), std::sync::Arc::new(b"user bytes".to_vec()));
+    let id = s.add_reference_bytes("pic.png", two_tone()).unwrap();
+    assert_eq!(id, next);
+    assert_eq!(s.doc.resources.get(&taken).map(|b| b.as_slice()), Some(&b"user bytes"[..]), "the existing resource is untouched");
+    assert!(s.reference_image(id).is_some());
+    assert_eq!(s.doc.resources.len(), 2);
+}
+
+/// Decoded references share one memory budget: past it a reference keeps its place in the project
+/// with an error status instead of growing the session without bound.
+#[test]
+fn decoded_references_are_held_to_a_memory_budget() {
+    let mut s = session();
+    let a = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let b = s.add_reference_bytes("b.png", two_tone()).unwrap();
+    // Each image is 4 x 2 x 4 = 32 bytes: a budget of 40 holds one
+    s.references.clear();
+    s.sync_references_within(40);
+    assert!(s.reference_image(a).is_some());
+    assert!(s.reference_image(b).is_none());
+    let message = s.reference_error(b).map(|e| e.message().to_string()).unwrap_or_default();
+    assert!(message.contains("budget"), "{message}");
+    assert_eq!(s.doc.project.references.len(), 2, "the project keeps both");
+}
+
+/// `reference.add` with a `name` is one user action, so one undo takes the whole reference away
+/// (it was an "Add reference" step plus a "Rename reference" step, so the first undo only renamed it).
+#[test]
+fn adding_a_named_reference_is_one_undo_step() {
+    let mut s = session();
+    let name = s.import_resource_bytes("wood.png", two_tone()).unwrap();
+    let depth = s.history_labels().len();
+    let added = execute(&mut s, "reference.add", &json!({"resource": name, "name": "  Oak  "})).unwrap();
+    assert_eq!(added["name"], "Oak");
+    assert_eq!(s.history_labels().len(), depth + 1, "{:?}", s.history_labels());
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(s.doc.project.references.is_empty(), "one undo removes the named reference");
+}
+
+/// A linked path that names something other than a regular file (a folder here; a FIFO or
+/// `/dev/zero` on Unix, which would block or read for ever) is flagged without being read.
+#[test]
+fn a_linked_path_that_is_not_a_regular_file_is_never_read() {
+    let dir = scratch("not_a_file");
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+    let project = dir.join("p.tcraft");
+    let mut s = session();
+    let id = s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+    // A hand-edited project points the link at a folder
+    let mut targets = vec!["folder.png".to_string()];
+    if cfg!(unix) {
+        targets.push("/dev/zero".to_string());
+    }
+    for target in targets {
+        let mut hostile = texturecraft_engine::file_cmds::open_path(&project.display().to_string()).unwrap();
+        if let Some(r) = hostile.doc.project.references.iter_mut().find(|r| r.id == id) {
+            r.source = texturecraft_engine::core::ReferenceSource::Linked { path: target.clone() };
+        }
+        execute(&mut hostile, "reference.reload", &json!({"id": id})).unwrap();
+        let r = list(&mut hostile)[0].clone();
+        assert_eq!(r["status"], "invalid", "{target}: {r}");
+        assert!(r["error"].as_str().unwrap_or_default().contains("not a file"), "{target}: {r}");
+        assert!(execute(&mut hostile, "reference.add", &json!({"path": dir.join(&target).display().to_string()})).is_err(), "{target}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Writes `session`'s snapshot (with `references` in place of its own) to `path`, as the desktop
+/// autosave writes its copy into a folder of its own.
+fn write_copy(session: &Session, references: Option<Vec<texturecraft_engine::core::Reference>>, path: &std::path::Path) {
+    let mut snapshot = session.project_snapshot();
+    if let Some(references) = references {
+        snapshot.project.references = references;
+    }
+    texturecraft_engine::formats::RamReservation::for_save().unwrap().save(path, &snapshot).unwrap();
+}
+
+/// A copy opened from another folder (the autosave copy) finds its linked files only when the
+/// links are written absolute: the project's own relative `../pic.png` points at nothing there.
+#[test]
+fn a_copy_in_another_folder_finds_linked_files_through_absolute_paths() {
+    let dir = scratch("absolute_copy");
+    std::fs::create_dir_all(dir.join("job")).unwrap();
+    std::fs::create_dir_all(dir.join("autosave").join("deep")).unwrap();
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    let project = dir.join("job").join("p.tcraft");
+    let mut s = session();
+    let id = s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+    assert_eq!(list(&mut s)[0]["path"], "../pic.png");
+
+    let status = |copy: &std::path::Path| {
+        let mut open = texturecraft_engine::file_cmds::open_path(&copy.display().to_string()).unwrap();
+        list(&mut open)[0]["status"].as_str().unwrap_or_default().to_string()
+    };
+    let plain = dir.join("autosave").join("deep").join("plain.tcraft");
+    write_copy(&s, None, &plain);
+    assert_eq!(status(&plain), "missing", "the relative link is lost from the copy's folder");
+
+    let absolute = dir.join("autosave").join("deep").join("absolute.tcraft");
+    let references = s.references_absolute();
+    let stored = match &references[0].source {
+        texturecraft_engine::core::ReferenceSource::Linked { path } => path.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(std::path::Path::new(&stored).is_absolute(), "{stored}");
+    write_copy(&s, Some(references), &absolute);
+    assert_eq!(status(&absolute), "ok");
+    // The session's own project keeps its relative path
+    assert_eq!(list(&mut s)[0]["path"], "../pic.png");
+    assert!(s.reference_image(id).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }
