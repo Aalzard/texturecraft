@@ -18,6 +18,10 @@ use crate::security::MAX_BATCH_STEPS;
 use crate::workspace::authorize_command;
 use crate::{AutomationError, BridgeClient, Headless, bad};
 
+mod export_map_params;
+
+pub use export_map_params::ExportMapParams;
+
 /// Where tools run.
 pub enum Backend {
     /// An in-process session.
@@ -137,6 +141,9 @@ pub struct MeshExportParams {
     /// written next to it) or usdz (textures packaged); default: from the extension, else obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Replace stored normals with smooth area-weighted normals on the exported copy (default false).
+    #[serde(default, rename = "recomputeNormals", skip_serializing_if = "Option::is_none")]
+    pub recompute_normals: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -152,12 +159,27 @@ pub struct ExportParams {
     /// File format override: png, jpg, tga, tif, exr, …
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// none | dilation | dilationDefault | infinite
+    /// Bit depth override (8, 16 or 32, depending on the format).
+    #[serde(default, rename = "bitDepth", skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u8>,
+    /// Apply ordered dithering to 8-bit outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dithering: Option<bool>,
+    /// none | dilation | dilationDefault | diffusion | infinite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<String>,
+    /// Padding width in texels for dilation and diffusion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dilation: Option<u32>,
     /// Output size in pixels (power of two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,
+    /// Settings for individual maps in the selected template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maps: Option<Vec<ExportMapParams>>,
+    /// Write shader settings for the exported sets (true) or the specified texture set indexes.
+    #[serde(default, rename = "shaderParameters", skip_serializing_if = "Option::is_none")]
+    pub shader_parameters: Option<Value>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -316,8 +338,9 @@ impl TexturecraftMcp {
         match &*self.backend {
             Backend::Headless(h) => {
                 let (h, m) = (h.clone(), method.to_string());
-                // A panicking command poisons the lock, but edits run on a document snapshot
-                // (`Session::edit`), so the session stays consistent: keep serving.
+                // A panicking command poisons the lock: keep serving. `Session::edit` rolls the
+                // document back on unwind, but work outside it (scripted strokes) and other
+                // session state, such as the selection or tool, is not rolled back.
                 tokio::task::spawn_blocking(move || h.lock().unwrap_or_else(PoisonError::into_inner).handle(&m, &p))
                     .await
                     .unwrap_or_else(|_| Err(AutomationError::Other(format!("internal error in `{method}`"))))
