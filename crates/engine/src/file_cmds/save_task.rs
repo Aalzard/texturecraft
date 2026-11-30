@@ -24,14 +24,17 @@ impl Session {
         let saved_revision = (!self.stroke_active()).then_some(self.save_revision);
 
         // Linked references are written to find their files from where the project file lands
-        let references = std::path::absolute(&path).ok().and_then(|path| path.parent().map(|dir| self.references_for_dir(dir)));
+        let folder = std::path::absolute(&path).ok().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        let references = folder.as_deref().map(|dir| self.references_for_dir(dir));
+        // What the session adopts after the save also covers the history (an undo of a removal)
+        let adopted = folder.as_deref().map(|dir| self.references_for_dir_with_history(dir));
         let mut archive = self.capture_archive(self.doc.resources.clone(), Arc::clone);
-        if let Some(references) = &references {
-            archive.project.references = references.clone();
+        if let Some(references) = references {
+            archive.project.references = references;
         }
 
         SaveTask {
-            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, references },
+            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, references: adopted },
             archive,
             bake_paint: self.doc.bake_paint.clone(),
             uv_source: self.saved_uv_source().cloned(),

@@ -448,3 +448,158 @@ fn a_copy_in_another_folder_finds_linked_files_through_absolute_paths() {
     assert!(s.reference_image(id).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A reference that was left out for want of room loads once another one is removed, with no
+/// separate reload (it stayed an error until then).
+#[test]
+fn a_reference_skipped_for_the_budget_loads_when_room_is_freed() {
+    let mut s = session();
+    let a = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let b = s.add_reference_bytes("b.png", two_tone()).unwrap();
+    s.references.clear();
+    s.sync_references_within(40);
+    assert!(s.reference_image(a).is_some() && s.reference_image(b).is_none());
+    execute(&mut s, "reference.remove", &json!({"id": a})).unwrap();
+    assert!(s.reference_image(b).is_some(), "room is free now: {:?}", s.reference_error(b));
+}
+
+/// A corrupt image is not decoded again after every unrelated edit, only a budget skip is retried.
+#[test]
+fn a_corrupt_reference_is_not_retried_by_a_later_sync() {
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let resource = match &s.doc.project.references[0].source {
+        texturecraft_engine::core::ReferenceSource::Embedded { resource } => resource.clone(),
+        other => panic!("{other:?}"),
+    };
+    s.doc.resources.insert(resource, std::sync::Arc::new(b"not an image".to_vec()));
+    s.references.clear();
+    s.sync_references();
+    assert!(s.reference_error(id).is_some());
+    let logged = s.log.iter().count();
+    s.sync_references();
+    assert_eq!(s.log.iter().count(), logged, "nothing was decoded or logged again");
+}
+
+/// A linked add that fails must not switch on reading the project's links.
+#[test]
+fn a_refused_linked_add_does_not_enable_reading_links() {
+    let dir = scratch("refused_link");
+    std::fs::write(dir.join("bad.png"), b"not an image").unwrap();
+    let mut s = session();
+    assert!(!s.read_linked_files);
+    assert!(s.add_reference_file(&dir.join("bad.png").display().to_string(), true).is_err());
+    assert!(!s.read_linked_files, "the refused file granted nothing");
+    std::fs::write(dir.join("good.png"), two_tone()).unwrap();
+    s.add_reference_file(&dir.join("good.png").display().to_string(), true).unwrap();
+    assert!(s.read_linked_files, "a linked add that worked follows links");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A linked path with `..` is read as it is stored, so a reload finds the very file the add read.
+#[test]
+fn a_linked_path_is_read_the_way_it_is_stored() {
+    let dir = scratch("dotdot");
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    // `gone` does not exist: only the folded path `dir/pic.png` names a file
+    let given = dir.join("gone").join("..").join("pic.png");
+    let mut s = session();
+    let id = s.add_reference_file(&given.display().to_string(), true).unwrap();
+    assert!(s.reference_image(id).is_some());
+    s.references.clear();
+    s.sync_references();
+    assert!(s.reference_image(id).is_some(), "a reload reads the same file: {:?}", s.reference_error(id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Undoing the removal of a linked reference after Save As in another folder still finds its file.
+#[test]
+fn undoing_a_removed_link_after_save_as_keeps_pointing_at_the_file() {
+    let dir = scratch("history_rebase");
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::create_dir_all(dir.join("x").join("y")).unwrap();
+    std::fs::write(dir.join("pic.png"), two_tone()).unwrap();
+    let (first, second) = (dir.join("a").join("p.tcraft"), dir.join("x").join("y").join("p.tcraft"));
+    let mut s = session();
+    let id = s.add_reference_file(&dir.join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": first.display().to_string()})).unwrap();
+    execute(&mut s, "reference.remove", &json!({"id": id})).unwrap();
+    execute(&mut s, "file.saveAs", &json!({"path": second.display().to_string()})).unwrap();
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    let r = list(&mut s)[0].clone();
+    assert_eq!(r["path"], "../../pic.png", "{r}");
+    assert_eq!(r["status"], "ok", "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two embedded references of a hand-edited project may name one resource: it stays until the last goes.
+#[test]
+fn a_shared_embedded_resource_outlives_the_first_reference_removed() {
+    let mut s = session();
+    let first = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let mut twin = s.doc.project.references[0].clone();
+    twin.id = first + 100;
+    s.doc.project.references.push(twin.clone());
+    s.doc.project.next_id = twin.id + 1;
+    s.sync_references();
+    let before = s.doc.resources.len();
+    execute(&mut s, "reference.remove", &json!({"id": first})).unwrap();
+    assert_eq!(s.doc.resources.len(), before, "the other reference still uses the copy");
+    execute(&mut s, "reference.remove", &json!({"id": twin.id})).unwrap();
+    assert_eq!(s.doc.resources.len(), before - 1, "the last one takes it along");
+}
+
+/// Picking a colour makes the brush paint plain values, not a still-selected brush material.
+#[test]
+fn picking_clears_the_brush_material() {
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    s.tool.material = Some("some-material".into());
+    execute(&mut s, "reference.pick", &json!({"id": id, "u": 0.1, "v": 0.5, "apply": false})).unwrap();
+    assert!(s.tool.material.is_some(), "apply: false leaves the brush alone");
+    execute(&mut s, "reference.pick", &json!({"id": id, "u": 0.1, "v": 0.5})).unwrap();
+    assert!(s.tool.material.is_none());
+}
+
+/// A reload with an `id` that names nothing is an error and leaves every cached image alone.
+#[test]
+fn reloading_with_a_bad_id_changes_nothing() {
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    for bad in [json!({"id": "typo"}), json!({"id": -1}), json!({"id": 999})] {
+        assert!(execute(&mut s, "reference.reload", &bad).is_err(), "{bad}");
+        assert!(s.reference_image(id).is_some(), "{bad}");
+    }
+    assert!(execute(&mut s, "reference.reload", &Value::Null).is_ok(), "no id still reloads all");
+}
+
+/// Opening a project from disk decodes an embedded reference once (a corrupt one logs once).
+#[test]
+fn opening_a_project_decodes_embedded_references_once() {
+    let dir = scratch("decode_once");
+    let project = dir.join("p.tcraft");
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let resource = match &s.doc.project.references[0].source {
+        texturecraft_engine::core::ReferenceSource::Embedded { resource } => resource.clone(),
+        other => panic!("{other:?}"),
+    };
+    s.doc.resources.insert(resource, std::sync::Arc::new(b"not an image".to_vec()));
+    execute(&mut s, "file.save", &json!({"path": project.display().to_string()})).unwrap();
+    let open = texturecraft_engine::file_cmds::open_path(&project.display().to_string()).unwrap();
+    assert!(open.reference_error(id).is_some());
+    assert_eq!(open.log.iter().filter(|l| l.contains("a.png")).count(), 1, "{:?}", open.log);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Replacing the mesh keeps the decoded reference images instead of decoding them again.
+#[test]
+fn replacing_the_mesh_keeps_the_decoded_references() {
+    let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n";
+    let mut s = Session::from_mesh_bytes("quad.obj", obj.as_bytes(), 128, "quad").unwrap();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    let before = s.reference_image(id).unwrap();
+    s.reimport_mesh(None, false).unwrap();
+    let after = s.reference_image(id).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&before, &after), "the same decoded image moved to the new session");
+}

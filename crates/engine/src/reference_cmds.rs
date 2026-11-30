@@ -217,20 +217,23 @@ pub enum RefError {
     Missing(String),
     /// The bytes are not an image this build reads.
     Invalid(String),
+    /// The image decoded, but its pixels (`bytes`) did not fit the session's budget; it is tried
+    /// again when enough room is free (unlike a corrupt image, which is not).
+    OverBudget { message: String, bytes: usize },
 }
 
 impl RefError {
     /// What went wrong, for the panel and the Log.
     pub fn message(&self) -> &str {
         match self {
-            RefError::Missing(m) | RefError::Invalid(m) => m,
+            RefError::Missing(m) | RefError::Invalid(m) | RefError::OverBudget { message: m, .. } => m,
         }
     }
     /// The `status` the commands report: `missing` or `invalid`.
     fn status(&self) -> &'static str {
         match self {
             RefError::Missing(_) => "missing",
-            RefError::Invalid(_) => "invalid",
+            RefError::Invalid(_) | RefError::OverBudget { .. } => "invalid",
         }
     }
 }
@@ -302,9 +305,16 @@ fn dir_of(path: &str) -> Option<std::path::PathBuf> {
 /// folders share a parent below the root, else absolute. `old_base` is where `stored` resolves now.
 pub fn rebase_path(stored: &str, old_base: Option<&std::path::Path>, new_dir: &std::path::Path) -> String {
     match resolve_path(stored, old_base) {
-        Some(abs) => relative_path(new_dir, &abs).unwrap_or_else(|| abs.to_string_lossy().replace('\\', "/")),
+        Some(abs) => relative_path(new_dir, &abs).unwrap_or_else(|| stored_form(&abs)),
         None => stored.to_string(),
     }
+}
+
+/// `path` as a linked reference stores it: `/`-separated on Windows (where `\` separates folders),
+/// unchanged elsewhere (a backslash in a Unix file name is part of the name).
+fn stored_form(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
 }
 
 /// The bytes of file `path`, reading at most `cap + 1` of them, so a file that grows after its size
@@ -395,13 +405,18 @@ impl Session {
     pub fn sync_references_within(&mut self, budget: usize) {
         let ids: Vec<u64> = self.doc.project.references.iter().map(|r| r.id).collect();
         self.references.retain(|id, _| ids.contains(id));
+        // A reference that was left out for want of room is tried again once its pixels fit (a
+        // corrupt one is not: it would be decoded for nothing after every unrelated edit)
+        let held = self.cached_reference_bytes();
+        self.references.retain(|_, e| !matches!(&e.state, Err(RefError::OverBudget { bytes, .. }) if held.saturating_add(*bytes) <= budget));
         let missing: Vec<Reference> = self.doc.project.references.iter().filter(|r| !self.references.contains_key(&r.id)).cloned().collect();
         for r in missing {
             let mut entry = self.load_reference(&r);
             if let Ok(image) = &entry.state
                 && self.cached_reference_bytes().saturating_add(image.rgba.len()) > budget
             {
-                entry.state = Err(RefError::Invalid(format!("over the {} MB budget for reference images; remove another one first", budget >> 20)));
+                let message = format!("over the {} MB budget for reference images; remove another one first", budget >> 20);
+                entry.state = Err(RefError::OverBudget { message, bytes: image.rgba.len() });
             }
             // A link that is only not followed yet (a headless session, or before the app opens the
             // project from disk) is not a failure: the status says so, the Log stays quiet
@@ -434,26 +449,33 @@ impl Session {
     /// [`Session::add_reference_file`] shown as `name` when given (the file's name otherwise), in the same undo step.
     #[cfg(not(target_arch = "wasm32"))]
     fn add_reference_file_named(&mut self, path: &str, linked: bool, name: Option<String>) -> Result<u64> {
-        let meta = std::fs::metadata(path).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
+        // A linked reference is read from the path it stores (`..` folded out without looking at
+        // symlinks), so a reload reads the very file the first preview showed
+        let (read_from, link) = if linked {
+            let abs = std::path::absolute(path).map(|p| normalize(&p)).map_err(|e| bad("reference.add", format!("{path}: {e}")))?;
+            let stored = match self.reference_base() {
+                Some(base) => relative_path(&base, &abs).unwrap_or_else(|| stored_form(&abs)),
+                None => stored_form(&abs),
+            };
+            (abs, Some(stored))
+        } else {
+            (std::path::PathBuf::from(path), None)
+        };
+        let meta = std::fs::metadata(&read_from).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
         if !meta.is_file() {
             return Err(bad("reference.add", format!("{path} is not a file")));
         }
         if meta.len() > MAX_BYTES as u64 {
             return Err(bad("reference.add", format!("{path} is larger than {} MB", MAX_BYTES >> 20)));
         }
-        let bytes = read_capped(std::path::Path::new(path), MAX_BYTES).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
-        let link = if linked {
+        let bytes = read_capped(&read_from, MAX_BYTES).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
+        let id = self.add_reference_from("reference.add", path, bytes, link, name)?;
+        // Only an add that worked lets this session follow the project's links (see
+        // `Session::read_linked_files`); a refused file leaves the setting as it was
+        if linked {
             self.read_linked_files = true;
-            let abs = std::path::absolute(path).map(|p| normalize(&p)).map_err(|e| bad("reference.add", format!("{path}: {e}")))?;
-            let stored = match self.reference_base() {
-                Some(base) => relative_path(&base, &abs).unwrap_or_else(|| abs.to_string_lossy().replace('\\', "/")),
-                None => abs.to_string_lossy().replace('\\', "/"),
-            };
-            Some(stored)
-        } else {
-            None
-        };
-        self.add_reference_from("reference.add", path, bytes, link, name)
+        }
+        Ok(id)
     }
 
     /// Decode `bytes` and add them as a reference (one undo step): linked at `link` when given, else
@@ -507,6 +529,24 @@ impl Session {
             .collect()
     }
 
+    /// [`Session::references_for_dir`] plus the linked references that only the undo and redo
+    /// history holds (a removed one an undo brings back), rebased the same way, for
+    /// [`Session::adopt_reference_paths`]. Not for the file: it holds the live references only.
+    pub fn references_for_dir_with_history(&self, new_dir: &std::path::Path) -> Vec<Reference> {
+        let base = self.reference_base();
+        let mut all = self.references_for_dir(new_dir);
+        for (_, d) in self.undo.iter().chain(self.redo.iter()) {
+            for r in &d.project.references {
+                if let ReferenceSource::Linked { path } = &r.source
+                    && !all.iter().any(|known| known.id == r.id)
+                {
+                    all.push(Reference { source: ReferenceSource::Linked { path: rebase_path(path, base.as_deref(), new_dir) }, ..r.clone() });
+                }
+            }
+        }
+        all
+    }
+
     /// The references with every linked path that resolves written as an absolute path: for a
     /// copy of the project that is opened from another folder (the autosave copy), where a path
     /// relative to the project's own folder would point at nothing.
@@ -518,7 +558,7 @@ impl Session {
             .iter()
             .map(|r| match &r.source {
                 ReferenceSource::Linked { path } => match resolve_path(path, base.as_deref()) {
-                    Some(abs) => Reference { source: ReferenceSource::Linked { path: abs.to_string_lossy().replace('\\', "/") }, ..r.clone() },
+                    Some(abs) => Reference { source: ReferenceSource::Linked { path: stored_form(&abs) }, ..r.clone() },
                     None => r.clone(),
                 },
                 _ => r.clone(),
@@ -591,7 +631,11 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let i = s.reference_index("reference.remove", p)?;
     s.edit("Remove reference", |s| {
         let r = s.doc.project.references.remove(i);
-        if let ReferenceSource::Embedded { resource } = r.source {
+        // A hand-edited project can name one resource from two references: the copy goes only
+        // with the last reference that uses it
+        if let ReferenceSource::Embedded { resource } = r.source
+            && !s.doc.project.references.iter().any(|other| matches!(&other.source, ReferenceSource::Embedded { resource: used } if *used == resource))
+        {
             s.doc.resources.remove(&resource);
         }
         if s.doc.project.reference_overlay.reference == Some(r.id) {
@@ -685,6 +729,8 @@ fn pick(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn set_brush_color(s: &mut Session, linear: [f32; 3]) {
     s.tool.values.insert(texturecraft_core::Channel::BaseColor, linear.map(|x| x.clamp(0.0, 1.0)));
     s.tool.enabled.insert(texturecraft_core::Channel::BaseColor);
+    // Plain values again: a brush material would keep painting its own pattern
+    s.tool.material = None;
     s.revision = s.revision.wrapping_add(1);
 }
 
@@ -703,6 +749,8 @@ fn reload(s: &mut Session, p: &Value) -> Result<Value> {
             }
             s.references.remove(&id);
         }
+        // An `id` that is given but names no reference is a typo, not a request to reload all
+        None if p.get("id").is_some_and(|v| !v.is_null()) => return Err(bad("reference.reload", "`id` must be a reference id")),
         None => s.references.clear(),
     }
     s.sync_references();
@@ -850,5 +898,12 @@ mod tests {
         assert_eq!(resolve_path(absolute, None), Some(absolute.into()));
         // Saving elsewhere rewrites the path so it still finds the file.
         assert_eq!(rebase_path("refs/a.png", Some(Path::new("/work/proj")), Path::new("/work/other")), "../proj/refs/a.png");
+    }
+
+    /// Windows separators become `/`; on other systems a backslash is a letter of the file name.
+    #[test]
+    fn stored_paths_keep_literal_backslashes_on_unix() {
+        let stored = stored_form(std::path::Path::new("a\\b.png"));
+        assert_eq!(stored, if cfg!(windows) { "a/b.png" } else { "a\\b.png" });
     }
 }

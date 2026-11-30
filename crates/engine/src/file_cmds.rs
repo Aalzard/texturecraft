@@ -695,7 +695,11 @@ mod native {
             s.modified = false;
             // Linked references resolve against the project file's folder.
             s.read_linked_files = true;
-            s.references.clear();
+            // Embedded images were decoded when the session was made: only the links, which that
+            // pass left unread, are read now
+            let linked: Vec<u64> =
+                s.doc.project.references.iter().filter(|r| matches!(r.source, texturecraft_core::ReferenceSource::Linked { .. })).map(|r| r.id).collect();
+            s.references.retain(|id, _| !linked.contains(id));
             s.sync_references();
             Ok(s)
         } else {
@@ -854,7 +858,9 @@ impl Session {
         next.log.warnings("Importer", warnings);
         next.path = self.path.clone();
         next.read_linked_files = self.read_linked_files;
-        next.references.clear();
+        // Same references, same folder: the decoded images move over instead of being decoded
+        // again (two copies would hold up to twice the memory budget). Reload refreshes linked files.
+        next.references = std::mem::take(&mut self.references);
         next.sync_references();
         next.sync_images();
 

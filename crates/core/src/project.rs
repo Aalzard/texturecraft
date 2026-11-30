@@ -1031,6 +1031,11 @@ impl Project {
         if let Some(r) = self.references.iter().find(|r| !ids.insert(r.id)) {
             return Err(CoreError::Invalid(format!("reference {} appears twice", r.id)));
         }
+        // New references and layers take their ids from `next_id`: a counter at or below an id in
+        // use would hand it out a second time and make two references one
+        if let Some(r) = self.references.iter().find(|r| r.id >= self.next_id) {
+            return Err(CoreError::Invalid(format!("reference {} is not below the next id {}", r.id, self.next_id)));
+        }
         match self.instance_cycle() {
             Some(id) => Err(CoreError::Invalid(format!("instance layer {} draws itself", id.0))),
             None => Ok(()),
@@ -1488,6 +1493,21 @@ mod reference_overlay_tests {
         project.references = (0..=MAX_REFERENCES as u64).map(reference).collect();
         assert!(project.validate().is_err(), "one over the limit");
         project.references = (0..MAX_REFERENCES as u64).map(reference).collect();
+        project.next_id = MAX_REFERENCES as u64;
+        assert!(project.validate().is_ok(), "{:?}", project.validate());
+    }
+
+    /// A counter at or below a reference's id would reuse that id for the next reference, so the
+    /// project is refused (one past the largest id is fine).
+    #[test]
+    fn a_next_id_counter_at_or_below_a_reference_id_is_invalid() {
+        let reference =
+            |id| Reference { id, name: "r".into(), source: ReferenceSource::Linked { path: "r.png".into() }, flip_h: false, flip_v: false, grayscale: false };
+        let mut project = Project::new("p", "builtin:plane");
+        project.references = vec![reference(5)];
+        project.next_id = 5;
+        assert!(project.validate().is_err(), "the counter equals the id");
+        project.next_id = 6;
         assert!(project.validate().is_ok(), "{:?}", project.validate());
     }
 }
