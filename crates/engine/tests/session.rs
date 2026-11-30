@@ -1019,6 +1019,23 @@ fn a_live_paint_stroke_shows_through_the_stencil_on_every_channel_it_paints() {
     }
 }
 
+/// Projecting while a stroke is open is refused: the stroke would otherwise swallow the
+/// projection into its own undo step (or drop it when it paints nothing).
+#[test]
+fn project_whole_image_is_refused_while_a_stroke_is_active() {
+    let mut s = session();
+    let mut png = Vec::new();
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([255, 0, 0, 255]));
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let name = s.import_resource_bytes("solid.png", png).unwrap();
+    execute(&mut s, "tool.stencil", &json!({"image": name, "scale": 1.0})).unwrap();
+    s.begin_stroke(Vec2::new(BLACK_DAB_X, DAB_Y), s.viewport, 1.0).unwrap();
+    assert!(s.stroke_active());
+    let error = execute(&mut s, "tool.stencil.project", &Value::Null).unwrap_err().to_string();
+    assert!(error.contains("stroke"), "{error}");
+    assert!(s.stroke_active(), "the refused call leaves the stroke open");
+}
+
 #[test]
 fn project_whole_image_bakes_the_stencil_from_the_camera() {
     let mut s = session();
