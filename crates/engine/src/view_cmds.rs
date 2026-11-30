@@ -322,6 +322,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let (environment_before, rotation_before) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
+    let msaa_before = settings.msaa;
 
     if let Some(picked) = environment {
         settings.environment = picked;
@@ -387,8 +388,10 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    // Multisampling is saved with the project, so changing it marks the project modified (as the Display panel does)
+    let saved_settings_changed = settings.msaa != msaa_before
+        || settings.ior_specular != ior_specular_before
+        || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -573,6 +576,18 @@ mod tests {
         assert_eq!(s.view, ViewMode::Image);
         execute(&mut s, "resource.remove", &json!({"name": name})).unwrap();
         assert_eq!((s.view, s.view_image.as_deref()), (ViewMode::Material, None), "a removed image is no longer shown");
+    }
+
+    /// Multisampling is saved with the project: changing it marks the project modified (so closing
+    /// prompts for a save), and setting the value it already has does not.
+    #[test]
+    fn display_set_msaa_marks_the_project_modified_only_when_it_changes() {
+        let mut s = sphere_session();
+        s.modified = false;
+        execute(&mut s, "display.set", &json!({"msaa": true})).unwrap();
+        assert!(!s.modified, "the same value is no change");
+        execute(&mut s, "display.set", &json!({"msaa": false})).unwrap();
+        assert!(s.modified && !s.doc.project.display.msaa, "turning multisampling off is a saved change");
     }
 
     #[test]

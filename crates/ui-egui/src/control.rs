@@ -172,6 +172,9 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         app.resize = None;
                         app.pbr_import = None;
                         app.layer_panel = Default::default();
+                        // A new project takes the anti-aliasing preference now, before a command
+                        // queued behind this one (`display.set`) changes it
+                        app.apply_viewport_aa();
                     }
 
                     // The Export dialog cannot operate after Close
@@ -321,6 +324,10 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 Err(e) => return err(e),
             };
             if req != texturecraft_render::output::SizeRequest::default() {
+                // A closed project's retained frame must not be readable (the unsized path checks it too)
+                if !app.session.project_open {
+                    return err("no rendered view to capture yet");
+                }
                 // A size, preset or scale: render the view again at that resolution.
                 return match crate::image_export::render_view(app, view, &req).map(|(w, h, rgba)| encode_png(w, h, rgba)) {
                     Ok(Some((w, h, png))) => ok(json!({ "width": w, "height": h, "png": base64::engine::general_purpose::STANDARD.encode(png) })),

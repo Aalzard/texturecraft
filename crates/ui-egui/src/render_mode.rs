@@ -135,7 +135,10 @@ enum Read {
 
 /// The GPU render shown in the view.
 struct GpuView {
+    /// The size traced now (smaller than `full` while the camera moves).
     size: (u32, u32),
+    /// The size the Export image settings resolve to: what a saved render must have.
+    full: (u32, u32),
     /// What [`GpuView::scene`] was built from (everything but the camera, size and settings).
     scene_key: String,
     scene: Arc<TraceScene>,
@@ -242,6 +245,9 @@ pub struct RenderView {
     texture: Option<TextureHandle>,
     motion: Motion,
     shown: Option<(u32, u32, Vec<u8>)>,
+    /// The CPU render key `shown` was traced for: it can be saved only while the job still has
+    /// that key (a changed size, transparency or camera makes it the previous render's image).
+    shown_key: Option<String>,
     samples: u32,
     elapsed: f64,
     /// The traced geometry (displaced or not) and what it was built from: changes to the display
@@ -485,11 +491,14 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
             app.render.samples = frame.samples;
             app.render.elapsed = now - job.started;
             app.render.shown = Some((frame.width, frame.height, frame.rgba));
+            app.render.shown_key = Some(job.key.clone());
         }
     }
 
     let shown = app.render.texture.as_ref().map(TextureHandle::id);
-    paint(ui, rect, shown, size);
+    // A retained image from before a size change is drawn at its own aspect ratio
+    let own = app.render.shown.as_ref().map_or(size, |(w, h, _)| (*w, *h));
+    paint(ui, rect, shown, own);
 }
 
 /// Whether the view shows the render image rather than the "Starting render..." placeholder.
@@ -594,6 +603,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
             GpuView {
                 size,
+                full,
                 scene_key,
                 scene,
                 key: String::new(),
@@ -612,6 +622,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         }
     };
 
+    view.full = full;
     let (samples, error) = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
         if view.key != key {
@@ -712,10 +723,12 @@ fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, g: &GpuView) -> b
     let pending = !matches!(*read, Read::Idle);
     drop(read);
     match pixels {
-        Some(Some(px)) => {
+        Some(Some(px)) if (px.0, px.1) == g.full => {
             app.render.shown = Some(px);
             save(app);
         }
+        // The view shrank to its moving size between the click and the copy
+        Some(Some(_)) => app.toast(tr("Couldn't read the render back from the GPU"), true),
         Some(None) => app.toast(tr("Couldn't read the render back from the GPU"), true),
         None => {}
     }
@@ -890,7 +903,12 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
         }
         ui.horizontal(|ui| {
             let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
-            let ready = if on_gpu { app.render.samples > 0 && !saving } else { app.render.shown.is_some() };
+            let ready = if on_gpu {
+                let traced = app.render.gpu.as_ref().map(|g| (g.size, g.full));
+                gpu_save_ready(app.render.samples, saving, traced)
+            } else {
+                cpu_save_ready(app.render.shown.is_some(), app.render.shown_key.as_deref(), app.render.job.as_ref().map(|j| j.key.as_str()))
+            };
             if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
                     Some(g) => *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted,
@@ -902,6 +920,19 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
             }
         });
     });
+}
+
+/// Whether "Save render..." can read back the GPU render: it has samples, no save is running, and
+/// the traced size (`(traced, full)`) is the full size the Export image settings ask for. While
+/// the camera moves a smaller preview is traced, and saving it would give the wrong size.
+fn gpu_save_ready(samples: u32, saving: bool, traced: Option<((u32, u32), (u32, u32))>) -> bool {
+    samples > 0 && !saving && traced.is_some_and(|(size, full)| size == full)
+}
+
+/// Whether "Save render..." can save the CPU render: an image exists and it was traced for the
+/// job's current key, not for the size, transparency or camera before the last change.
+fn cpu_save_ready(has_image: bool, shown_key: Option<&str>, job_key: Option<&str>) -> bool {
+    has_image && shown_key.is_some() && shown_key == job_key
 }
 
 /// Save the shown render as PNG.

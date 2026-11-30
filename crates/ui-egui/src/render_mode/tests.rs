@@ -3,8 +3,8 @@
 use super::frame_floor::{FLOOR_FRAMES, FLOOR_RANGE_S, FrameFloor};
 use super::spp_control::{MAX_SPP, SPP_GROW_PAUSE_FRAMES, SppControl, next_spp, rescale_spp};
 use super::{
-    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, gpu_scene_key, holds_previous, scene_key, show_image,
-    take_in_textures, textures_loading, traced_size,
+    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, cpu_save_ready, gpu_save_ready, gpu_scene_key,
+    holds_previous, scene_key, show_image, take_in_textures, textures_loading, traced_size,
 };
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::primitives;
@@ -365,4 +365,25 @@ fn loading_textures_are_taken_in_at_a_limited_rate() {
     assert!(!take_in_textures(true, 1.0 + LOADING_RESTART_S * 0.5, 1.0));
     assert!(take_in_textures(true, 1.0 + LOADING_RESTART_S, 1.0));
     assert!(take_in_textures(true, 0.0, f64::MIN), "the first frame always");
+}
+
+/// The GPU render saves only at the full size: the smaller moving preview is never saved as the requested size.
+#[test]
+fn the_gpu_render_saves_only_at_the_full_size() {
+    let full = (1920, 1080);
+    assert!(gpu_save_ready(8, false, Some((full, full))));
+    assert!(!gpu_save_ready(8, false, Some((traced_size(full, true), full))), "the moving preview is smaller than the request");
+    assert!(!gpu_save_ready(0, false, Some((full, full))), "no samples yet");
+    assert!(!gpu_save_ready(8, true, Some((full, full))), "a save is already running");
+    assert!(!gpu_save_ready(8, false, None));
+}
+
+/// The CPU render saves only the image traced for the job's current key, so a changed size or transparency never saves the previous frame.
+#[test]
+fn the_cpu_render_saves_only_the_image_of_the_current_request() {
+    assert!(cpu_save_ready(true, Some("a"), Some("a")));
+    assert!(!cpu_save_ready(true, Some("a"), Some("b")), "the request changed: the old image is only a preview");
+    assert!(!cpu_save_ready(true, None, Some("a")));
+    assert!(!cpu_save_ready(false, Some("a"), Some("a")));
+    assert!(!cpu_save_ready(true, Some("a"), None));
 }

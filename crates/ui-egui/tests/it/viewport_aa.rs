@@ -107,3 +107,53 @@ fn a_changed_mesh_or_an_opened_project_keeps_its_own_anti_aliasing() {
     h.run_steps(3);
     assert!(!h.state().session.doc.project.display.msaa, "an opened project's saved setting wins over the preference");
 }
+
+/// A fresh harness on the sample project.
+fn sample_harness() -> Harness<'static, TextureCraftApp> {
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.run_steps(4);
+    h
+}
+
+/// The top-bar toggle changes a saved project setting, so the project counts as modified (the close prompt and autosave see it).
+#[test]
+fn the_aa_toggle_marks_the_project_modified() {
+    let mut h = sample_harness();
+    h.state_mut().session.modified = false;
+    h.state_mut().toggle_viewport_aa();
+    assert!(h.state().session.modified, "an AA-only change to a clean project still asks to be saved");
+}
+
+/// `display.set` right after `project.new` (the same control poll) is not overwritten by the preference on the next frame.
+#[test]
+fn display_set_after_project_new_in_one_poll_survives_the_next_frame() {
+    let mut h = sample_harness();
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'_, TextureCraftApp>, id: &str, params: serde_json::Value| {
+        texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "command.run", &json!({"id": id, "params": params}))
+    };
+    assert!(h.state().ui.prefs.viewport_aa, "the preference is on");
+    let r = run(&mut h, "project.new", json!({"mesh": "sphere", "resolution": 128}));
+    assert_eq!(r["ok"], true, "{r}");
+    let r = run(&mut h, "display.set", json!({"msaa": false, "taa": false}));
+    assert_eq!(r["ok"], true, "{r}");
+    h.run_steps(3);
+    let d = &h.state().session.doc.project.display;
+    assert!(!d.msaa && !d.taa, "the command's setting wins over the preference");
+}
+
+/// A sized screenshot after the project closed is an error, not the closed project's retained frame.
+#[test]
+fn a_sized_screenshot_of_a_closed_project_is_an_error() {
+    let mut h = sample_harness();
+    let ctx = h.ctx.clone();
+    let r = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "command.run", &json!({"id": "file.close", "params": {}}));
+    assert_eq!(r["ok"], true, "{r}");
+    let r = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "viewport.screenshot", &json!({"width": 64, "height": 64}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().is_some_and(|e| e.contains("no rendered view")), "{r}");
+}

@@ -492,6 +492,9 @@ impl TextureCraftApp {
     pub fn toggle_viewport_aa(&mut self) {
         let on = !self.viewport_aa();
         self.set_viewport_aa(on);
+        // Saved with the project: closing asks to save, and autosave sees the change (the Display
+        // panel does the same). Not in `set_viewport_aa`, so seeding a new project stays unmodified.
+        self.session.mark_modified();
         self.ui.prefs.viewport_aa = on;
     }
 

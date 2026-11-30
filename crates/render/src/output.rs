@@ -111,7 +111,9 @@ pub fn resolve(viewport: [f32; 2], req: &SizeRequest, max_side: u32, limit: &'st
         (None, None) => (rw, rh),
     };
     // 0 stays 0 (not 1) so the error shows the size the caller asked for
-    let edge = |v: f32| (v.round().max(0.0) as u64).saturating_mul(u64::from(scale));
+    // The multiplier applies before the rounding, so a derived edge keeps the aspect ratio
+    // exactly (637.5 x 4 is 2550, not 638 x 4)
+    let edge = |v: f32| (v * scale as f32).round().max(0.0) as u64;
     let (w, h) = (edge(w), edge(h));
     let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     if w < u64::from(MIN_SIDE) || h < u64::from(MIN_SIDE) {
@@ -186,6 +188,14 @@ mod tests {
         assert!(matches!(go(SizeRequest { width: Some(u32::MAX), ..Default::default() }, 4096), Err(SizeError::TooLarge { .. })));
         assert!(resolve([f32::NAN, f32::INFINITY], &SizeRequest::default(), 4096, "x").is_err(), "a NaN viewport collapses to 1 px: too small");
         assert!(resolve([0.0, -5.0], &SizeRequest { width: Some(64), ..Default::default() }, 4096, "x").is_ok());
+    }
+
+    /// The multiplier applies before the derived edge is rounded, so the aspect ratio is kept
+    /// exactly: 1020 wide at 4x on a 1280 x 800 view is 4080 x 2550, not 4080 x 2552.
+    #[test]
+    fn the_multiplier_applies_before_rounding_a_derived_edge() {
+        assert_eq!(go(SizeRequest { width: Some(1020), scale: Some(4), ..Default::default() }, 8192), Ok([4080, 2550]));
+        assert_eq!(go(SizeRequest { width: Some(1020), scale: Some(1), ..Default::default() }, 8192), Ok([1020, 638]));
     }
 
     /// An edge derived from the aspect ratio is checked like a given one, and the error shows the
