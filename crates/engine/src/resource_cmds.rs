@@ -144,6 +144,9 @@ impl Session {
         self.images.retain(|name, _| self.doc.resources.contains_key(name));
         self.library_alphas.retain(|name| self.images.contains_key(name));
 
+        // A resource a layer uses is decoded for it even when a reference also names it as its copy
+        let used_by_layers: std::collections::HashSet<String> =
+            if self.doc.project.references.is_empty() { Default::default() } else { project_images(&self.doc.project).into_iter().collect() };
         let mut linked_packages = std::collections::HashSet::new();
         let mut linked_images = std::collections::HashMap::new();
         for layer in self.doc.project.layers.values() {
@@ -159,7 +162,10 @@ impl Session {
 
         for (name, bytes) in &self.doc.resources {
             // Reference images are decoded on their own (8-bit, `sync_references`)
-            if self.images.contains_key(name) || linked_packages.contains(name.as_str()) || crate::reference_cmds::is_embedded_copy(&self.doc.project, name) {
+            if self.images.contains_key(name)
+                || linked_packages.contains(name.as_str())
+                || (crate::reference_cmds::is_embedded_copy(&self.doc.project, name) && !used_by_layers.contains(name))
+            {
                 continue;
             }
 

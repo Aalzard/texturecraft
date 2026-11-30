@@ -24,7 +24,8 @@ impl Session {
         let saved_revision = (!self.stroke_active()).then_some(self.save_revision);
 
         // Linked references are written to find their files from where the project file lands
-        let folder = std::path::absolute(&path).ok().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        // (`..` is resolved the way the file system reads it, so `job/../out` is `out`)
+        let folder = crate::reference_cmds::dir_of(&path);
         let references = folder.as_deref().map(|dir| self.references_for_dir(dir));
         // What the session adopts after the save also covers the history (an undo of a removal)
         let adopted = folder.as_deref().map(|dir| self.references_for_dir_with_history(dir));
@@ -34,7 +35,7 @@ impl Session {
         }
 
         SaveTask {
-            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, references: adopted },
+            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, references: adopted, folder },
             archive,
             bake_paint: self.doc.bake_paint.clone(),
             uv_source: self.saved_uv_source().cloned(),
@@ -64,6 +65,7 @@ impl SaveTask {
             saved_revision: self.target.saved_revision,
             adopt: self.target.adopt,
             references: self.target.references,
+            folder: self.target.folder,
         })
     }
 }

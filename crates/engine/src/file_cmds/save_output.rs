@@ -7,6 +7,7 @@ pub struct SaveOutput {
     pub(super) saved_revision: Option<u64>,
     pub(super) adopt: bool,
     pub(super) references: Option<Vec<texturecraft_core::Reference>>,
+    pub(super) folder: Option<std::path::PathBuf>,
 }
 
 impl SaveOutput {
@@ -17,11 +18,16 @@ impl SaveOutput {
         }
 
         if self.adopt {
+            // Links added since the snapshot are relative to the folder the session is still in
+            let old_base = session.reference_base();
             session.path = Some(self.path.clone());
 
             // An undo after Save As in another folder keeps pointing at the same files
             if let Some(references) = &self.references {
                 session.adopt_reference_paths(references);
+                if let Some(folder) = &self.folder {
+                    session.rebase_new_references(references, old_base.as_deref(), folder);
+                }
             }
 
             // A stroke started after capture changes the revision only when committed

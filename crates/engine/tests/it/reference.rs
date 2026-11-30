@@ -304,6 +304,12 @@ fn an_image_named_reference_png_stays_an_ordinary_asset() {
     assert_eq!(listed.as_array().unwrap().len(), 1, "only the asset: {listed}");
     execute(&mut s, "file.removeUnused", &Value::Null).unwrap();
     assert!(s.reference_image(id).is_some(), "the reference keeps its copy");
+    // The cached pixels alone would hide a swept copy: the embedded bytes must still be there
+    let copy = match &s.doc.project.references[0].source {
+        texturecraft_engine::core::ReferenceSource::Embedded { resource } => resource.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(s.doc.resources.contains_key(&copy), "the sweep keeps the reference's embedded bytes");
     assert!(!s.doc.resources.contains_key("reference.png"), "the unused asset is swept like any other");
 }
 
@@ -602,4 +608,128 @@ fn replacing_the_mesh_keeps_the_decoded_references() {
     s.reimport_mesh(None, false).unwrap();
     let after = s.reference_image(id).unwrap();
     assert!(std::sync::Arc::ptr_eq(&before, &after), "the same decoded image moved to the new session");
+}
+
+/// The folder of a Save As is resolved (`..` folded out) before linked paths are rebased on it, so
+/// `job/../out/p.tcraft` stores the same relative link as `out/p.tcraft`.
+#[test]
+fn saving_through_a_parent_component_still_stores_a_relative_link() {
+    let dir = scratch("dotdot_save");
+    for folder in ["job", "out", "refs"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    std::fs::write(dir.join("refs").join("pic.png"), two_tone()).unwrap();
+    let target = dir.join("job").join("..").join("out").join("p.tcraft");
+    let mut s = session();
+    s.add_reference_file(&dir.join("refs").join("pic.png").display().to_string(), true).unwrap();
+    execute(&mut s, "file.save", &json!({"path": target.display().to_string()})).unwrap();
+    assert_eq!(list(&mut s)[0]["path"], "../refs/pic.png");
+    let opened = texturecraft_engine::file_cmds::open_path(&dir.join("out").join("p.tcraft").display().to_string()).unwrap();
+    assert_eq!(opened.doc.project.references.len(), 1);
+    assert!(matches!(&opened.doc.project.references[0].source, texturecraft_engine::core::ReferenceSource::Linked { path } if path == "../refs/pic.png"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A link added while a Save As runs is rebased when the session adopts the new folder, so it keeps
+/// pointing at its file (the snapshot the worker saved did not hold it).
+#[test]
+fn a_link_added_during_save_as_follows_the_new_folder() {
+    let dir = scratch("added_during_save");
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::create_dir_all(dir.join("x").join("y")).unwrap();
+    std::fs::write(dir.join("late.png"), two_tone()).unwrap();
+    let (first, second) = (dir.join("a").join("p.tcraft"), dir.join("x").join("y").join("p.tcraft"));
+    let mut s = session();
+    execute(&mut s, "file.save", &json!({"path": first.display().to_string()})).unwrap();
+    let task = s.save_task(&second.display().to_string(), true);
+    // The user adds a linked reference while the worker is saving
+    let late = s.add_reference_file(&dir.join("late.png").display().to_string(), true).unwrap();
+    let output = task.run(None).unwrap();
+    output.apply(&mut s);
+    let r = list(&mut s)[0].clone();
+    assert_eq!(r["path"], "../../late.png", "{r}");
+    assert_eq!(r["status"], "ok", "{r}");
+    s.references.clear();
+    s.sync_references();
+    assert!(s.reference_image(late).is_some(), "{:?}", s.reference_error(late));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An id counter that cannot advance would give the next reference an id the project then rejects.
+#[test]
+fn adding_a_reference_is_refused_when_the_id_counter_is_exhausted() {
+    let mut s = session();
+    s.doc.project.next_id = u64::MAX;
+    assert!(s.add_reference_bytes("a.png", two_tone()).is_err());
+    assert!(s.doc.project.references.is_empty());
+    assert!(s.doc.project.validate().is_ok());
+    // One below the end still allocates the last usable id
+    s.doc.project.next_id = u64::MAX - 1;
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    assert_eq!(id, u64::MAX - 1);
+    assert!(s.doc.project.validate().is_ok(), "{:?}", s.doc.project.validate());
+}
+
+/// Edits that change nothing leave no undo step and do not mark the project modified.
+#[test]
+fn reference_edits_that_change_nothing_are_not_history() {
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    s.modified = false;
+    let label = s.undo_label().map(str::to_string);
+    for (command, params) in
+        [("reference.overlay", json!({})), ("reference.set", json!({"id": id})), ("reference.set", json!({"id": id, "flipH": false, "name": "a.png"}))]
+    {
+        execute(&mut s, command, &params).unwrap();
+        assert!(!s.modified, "{command} {params}");
+        assert_eq!(s.undo_label().map(str::to_string), label, "{command} {params}");
+    }
+    execute(&mut s, "reference.set", &json!({"id": id, "flipH": true})).unwrap();
+    assert!(s.modified);
+    assert_eq!(s.undo_label(), Some("Edit reference"));
+    execute(&mut s, "reference.overlay", &json!({"reference": id})).unwrap();
+    assert_eq!(s.undo_label(), Some("Reference overlay"));
+}
+
+/// `apply` is a Boolean or absent: another type is an error and never changes the brush.
+#[test]
+fn picking_with_a_non_boolean_apply_is_refused() {
+    let mut s = session();
+    let id = s.add_reference_bytes("a.png", two_tone()).unwrap();
+    s.tool.material = Some("some-material".into());
+    for apply in [json!("false"), json!(0)] {
+        assert!(execute(&mut s, "reference.pick", &json!({"id": id, "u": 0.1, "v": 0.5, "apply": apply})).is_err(), "{apply}");
+        assert!(s.tool.material.is_some(), "{apply}");
+    }
+}
+
+/// A very long file name still gives an embedded copy a key the archive accepts on reopen.
+#[test]
+fn a_long_file_name_keeps_the_embedded_copy_key_within_the_limit() {
+    let mut s = session();
+    let name = format!("{}.png", "w".repeat(200));
+    let id = s.add_reference_bytes(&name, two_tone()).unwrap();
+    for key in s.doc.resources.keys() {
+        assert!(key.len() <= texturecraft_engine::formats::MAX_RESOURCE_NAME_LEN, "{} bytes: {key}", key.len());
+    }
+    let back = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(back.reference_image(id).is_some(), "{:?}", back.reference_error(id));
+}
+
+/// A resource that a fill uses stays an ordinary decoded image even when a hand-edited project also
+/// names it as a reference's embedded copy.
+#[test]
+fn a_resource_shared_by_a_fill_and_a_reference_still_decodes_for_the_fill() {
+    let mut s = session();
+    let wood = s.import_resource_bytes("wood.png", two_tone()).unwrap();
+    let layer = execute(&mut s, "layer.add.fill", &json!({"roughness": 0.3})).unwrap()["layer"].as_u64().unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"layer": layer, "channel": "baseColor", "image": wood})).unwrap();
+    let id = s.add_reference_bytes("other.png", two_tone()).unwrap();
+    // Point the reference at the fill's resource (the shape of an edited project file)
+    s.doc.project.references[0].source = texturecraft_engine::core::ReferenceSource::Embedded { resource: wood.clone() };
+    s.images.clear();
+    s.references.clear();
+    s.sync_images();
+    assert!(s.images.contains_key(&wood), "the fill's image is decoded");
+    assert!(s.reference_image(id).is_some(), "and so is the reference");
 }

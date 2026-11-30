@@ -52,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Pick colour from reference",
             [],
             None,
-            "{id, u, v (0..1 across and down the image as shown: flips and grayscale applied), radius? (source pixels averaged, 0), apply?: true (sets the brush base colour)} → {linear: [r,g,b], srgb: \"#rrggbb\", applied}",
+            "{id, u, v (0..1 across and down the image as shown: flips and grayscale applied), radius? (source pixels averaged, 0), apply?: true (sets the brush base colour)}; reads the exact source pixel, so on an image larger than the preview it can differ from the (point-sampled) preview → {linear: [r,g,b], srgb: \"#rrggbb\", applied}",
             always,
             pick
         ),
@@ -181,6 +181,11 @@ impl RefImage {
 
     /// An RGBA copy for display, at most `max_side` across (sampled from the source), with the
     /// grayscale option applied (luminance in linear light). Flips are the display's job.
+    ///
+    /// The copy is *point-sampled*: each texel takes the source pixel at its centre, so for an image
+    /// larger than `max_side` it can differ from [`RefImage::pick`], which reads the exact source
+    /// pixel under the pointer (and averages only with a radius). Detail narrower than one display
+    /// texel may therefore show in a pick but not in the preview.
     pub fn display_copy(&self, max_side: u32, grayscale: bool) -> (u32, u32, Vec<u8>) {
         let max_side = max_side.max(1);
         let scale = (self.width.max(self.height) as f32 / max_side as f32).max(1.0);
@@ -295,10 +300,36 @@ pub fn resolve_path(stored: &str, base: Option<&std::path::Path>) -> Option<std:
     if p.is_absolute() { Some(normalize(p)) } else { base.map(|b| normalize(&b.join(p))) }
 }
 
-/// The folder of a project file path, absolute.
-fn dir_of(path: &str) -> Option<std::path::PathBuf> {
+/// `path` with `.` and `..` folded out the way the file system reads it: a `..` that follows a
+/// symbolic link leaves the folder the link points into, not the folder holding the link. Names
+/// that do not exist fold lexically, like [`normalize`].
+pub fn resolve_dots(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // The folder a link points into replaces the link before its parent is taken
+                if std::fs::symlink_metadata(&out).is_ok_and(|m| m.file_type().is_symlink())
+                    && let Ok(target) = std::fs::canonicalize(&out)
+                {
+                    out = target;
+                }
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The folder of a project file path, absolute, with `..` resolved (see [`resolve_dots`]).
+pub(crate) fn dir_of(path: &str) -> Option<std::path::PathBuf> {
     let abs = std::path::absolute(path).ok()?;
-    abs.parent().map(normalize)
+    abs.parent().map(resolve_dots)
 }
 
 /// How linked reference `stored` is written for a project file in `new_dir`: relative when the
@@ -315,17 +346,6 @@ pub fn rebase_path(stored: &str, old_base: Option<&std::path::Path>, new_dir: &s
 fn stored_form(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
-}
-
-/// The bytes of file `path`, reading at most `cap + 1` of them, so a file that grows after its size
-/// was checked can never make the read unbounded (one byte over `cap` is enough for
-/// [`RefImage::from_bytes`] to refuse it).
-#[cfg(not(target_arch = "wasm32"))]
-fn read_capped(path: &std::path::Path, cap: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(cap as u64 + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 // ---------- session ----------
@@ -376,9 +396,10 @@ impl Session {
             // one can block or never end, so only regular files are read
             Ok(m) if !m.is_file() => Err(RefError::Invalid(format!("{} is not a file", abs.display()))),
             Ok(m) if m.len() > MAX_BYTES as u64 => Err(RefError::Invalid(format!("{} is larger than {} MB", abs.display(), MAX_BYTES >> 20))),
-            Ok(_) => match read_capped(&abs, MAX_BYTES) {
+            // The guarded reader opens without waiting on a file swapped for a FIFO since the check
+            Ok(_) => match crate::resource_cmds::read_resource_file("reference", &abs, MAX_BYTES as u64) {
                 Ok(bytes) => RefImage::from_bytes(&bytes).map(Arc::new).map_err(|e| RefError::Invalid(format!("{}: {e}", abs.display()))),
-                Err(e) => Err(RefError::Missing(format!("{}: {e}", abs.display()))),
+                Err(e) => Err(RefError::Missing(e.to_string())),
             },
         };
         RefEntry { state, resolved: Some(abs) }
@@ -468,7 +489,7 @@ impl Session {
         if meta.len() > MAX_BYTES as u64 {
             return Err(bad("reference.add", format!("{path} is larger than {} MB", MAX_BYTES >> 20)));
         }
-        let bytes = read_capped(&read_from, MAX_BYTES).map_err(|e| bad("reference.add", format!("cannot read {path}: {e}")))?;
+        let bytes = crate::resource_cmds::read_resource_file("reference.add", &read_from, MAX_BYTES as u64)?;
         let id = self.add_reference_from("reference.add", path, bytes, link, name)?;
         // Only an add that worked lets this session follow the project's links (see
         // `Session::read_linked_files`); a refused file leaves the setting as it was
@@ -490,13 +511,22 @@ impl Session {
         }
         let leaf = std::path::Path::new(file_name).file_name().and_then(|n| n.to_str()).unwrap_or("reference");
         let shown = name.unwrap_or_else(|| leaf.to_string());
+        // The counter saturates: at the end it would hand out the same id again and the project would fail validation
+        if self.doc.project.next_id == u64::MAX {
+            return Err(bad(cmd, "the project has no ids left for a new reference"));
+        }
         let id = self.edit("Add reference", |s| {
             let id = s.doc.project.alloc_id().0;
             let source = match link {
                 Some(path) => ReferenceSource::Linked { path },
                 None => {
                     // A resource of the same name (a hand-edited project) is never overwritten
-                    let base = format!("{RESOURCE_PREFIX}{id}.{}", texturecraft_formats::sanitize_resource_name(leaf));
+                    // The archive key holds the prefix too, so the leaf leaves room for it
+                    let prefix = format!("{RESOURCE_PREFIX}{id}.");
+                    let mut stem = texturecraft_formats::sanitize_resource_name(leaf);
+                    // Sanitised names are ASCII, so any cut is a character boundary
+                    stem.truncate(texturecraft_formats::MAX_RESOURCE_NAME_LEN.saturating_sub(prefix.len()));
+                    let base = format!("{prefix}{stem}");
                     let resource = crate::resource_cmds::unique_resource_name(base, |name| s.doc.resources.contains_key(name));
                     s.doc.resources.insert(resource.clone(), Arc::new(bytes));
                     ReferenceSource::Embedded { resource }
@@ -564,6 +594,25 @@ impl Session {
                 _ => r.clone(),
             })
             .collect()
+    }
+
+    /// Rebase the linked references (live and in the history) that `adopted` does not hold, from
+    /// `old_base` (where their stored paths resolved before the project moved) to `new_dir`: the
+    /// ones added while a Save As was running.
+    pub fn rebase_new_references(&mut self, adopted: &[Reference], old_base: Option<&std::path::Path>, new_dir: &std::path::Path) {
+        let apply = |project: &mut texturecraft_core::Project| {
+            for r in &mut project.references {
+                if let ReferenceSource::Linked { path } = &r.source
+                    && !adopted.iter().any(|known| known.id == r.id)
+                {
+                    r.source = ReferenceSource::Linked { path: rebase_path(path, old_base, new_dir) };
+                }
+            }
+        };
+        apply(&mut self.doc.project);
+        for (_, d) in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            apply(&mut d.project);
+        }
     }
 
     /// Adopt `refs` (from [`Session::references_for_dir`]) in the document and its history, so
@@ -650,8 +699,10 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
 /// `reference.set`: the name, flips and grayscale of one reference.
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let i = s.reference_index("reference.set", p)?;
-    s.edit("Edit reference", |s| {
+    let merge = s.merge_edits;
+    s.edit_if_changed("Edit reference", merge, |s| {
         let r = s.doc.project.references.get_mut(i).ok_or_else(|| EngineError::Other("reference vanished".into()))?;
+        let before = r.clone();
         if let Some(name) = strp(p, "name").filter(|n| !n.trim().is_empty()) {
             r.name = name.trim().chars().take(MAX_REFERENCE_NAME_CHARS).collect();
         }
@@ -664,7 +715,8 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(v) = boolp(p, "grayscale") {
             r.grayscale = v;
         }
-        Ok(())
+        let changed = *r != before;
+        Ok(((), changed))
     })?;
     let id = s.doc.project.references.get(i).map(|r| r.id).unwrap_or_default();
     Ok(entry_json(s, id))
@@ -684,8 +736,10 @@ fn overlay(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let (opacity, x, y, scale) = (f32p(p, "opacity"), f32p(p, "x"), f32p(p, "y"), f32p(p, "scale"));
-    s.edit("Reference overlay", |s| {
+    let merge = s.merge_edits;
+    s.edit_if_changed("Reference overlay", merge, |s| {
         let o = &mut s.doc.project.reference_overlay;
+        let before = o.clone();
         if let Some(r) = pinned {
             o.reference = r;
         }
@@ -701,7 +755,8 @@ fn overlay(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(v) = scale {
             o.scale = v.clamp(*OVERLAY_SCALE_RANGE.start(), *OVERLAY_SCALE_RANGE.end());
         }
-        Ok(())
+        let changed = *o != before;
+        Ok(((), changed))
     })?;
     Ok(json!(s.doc.project.reference_overlay))
 }
@@ -718,7 +773,11 @@ fn pick(s: &mut Session, p: &Value) -> Result<Value> {
     let (Some(u), Some(v)) = (u, v) else { return Err(bad("reference.pick", "`u` and `v` (0..1) are required")) };
     let radius = f32p(p, "radius").unwrap_or(0.0);
     let linear = image.pick(u, v, radius, RefView::of(&r)).ok_or_else(|| bad("reference.pick", "that pixel is transparent"))?;
-    let apply = boolp(p, "apply").unwrap_or(true);
+    // Absent means apply; a value that is not a Boolean is a mistake, not a request to change the brush
+    let apply = match p.get("apply") {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad("reference.pick", "`apply` is true or false"))?,
+    };
     if apply {
         set_brush_color(s, linear);
     }
@@ -848,6 +907,36 @@ mod tests {
         }
         // Out-of-range positions clamp to the edge.
         assert!(img.pick(-5.0, 9.0, f32::NAN, RefView::default()).is_some());
+    }
+
+    /// The preview is point-sampled: display texel 0 of a 2:1 reduction shows source column 1, while a
+    /// pick at the same spot reads the exact source column 0 (the difference the docs state).
+    #[test]
+    fn the_preview_is_point_sampled_while_a_pick_reads_the_exact_pixel() {
+        let img = RefImage::from_bytes(&png(4, 1, |x, _| if x == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })).unwrap();
+        let (w, _, px) = img.display_copy(2, false);
+        assert_eq!(w, 2);
+        assert_eq!(px.get(..4), Some(&[0, 0, 255, 255][..]), "the preview shows source column 1");
+        let picked = img.pick(0.1, 0.5, 0.0, RefView::default()).unwrap();
+        assert!(picked[0] > 0.9 && picked[2] < 0.1, "the pick reads source column 0: {picked:?}");
+    }
+
+    /// `..` folds out of a folder path; one that follows a name that is not there folds lexically,
+    /// and one that follows a symbolic link leaves the folder the link points into.
+    #[test]
+    fn resolve_dots_folds_parent_components() {
+        let base = std::env::temp_dir().join(format!("tc_dots_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real").join("inner")).unwrap();
+        assert_eq!(resolve_dots(&base.join("missing").join("..").join("out")), base.join("out"));
+        assert_eq!(resolve_dots(&base.join("real").join(".").join("inner").join("..")), base.join("real"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("real").join("inner"), base.join("link")).unwrap();
+            let resolved = resolve_dots(&base.join("link").join(".."));
+            assert_eq!(std::fs::canonicalize(&resolved).unwrap(), std::fs::canonicalize(base.join("real")).unwrap());
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Display copies are bounded and gray.
