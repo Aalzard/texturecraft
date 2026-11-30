@@ -157,3 +157,25 @@ fn a_sized_screenshot_of_a_closed_project_is_an_error() {
     assert_eq!(r["ok"], false, "{r}");
     assert!(r["error"].as_str().is_some_and(|e| e.contains("no rendered view")), "{r}");
 }
+
+/// A saved project opened from bytes (the browser's open path has no file path) keeps the AA flags it was
+/// saved with, even when the preference differs; only a new project takes the preference.
+#[test]
+fn project_opened_from_bytes_keeps_its_saved_aa_flags() {
+    let mut saved = texturecraft_engine::sample_session(256, 64).unwrap();
+    texturecraft_engine::execute(&mut saved, "display.set", &json!({"msaa": false, "taa": false})).unwrap();
+    let bytes = saved.to_project_bytes().unwrap();
+
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.run_steps(4);
+    assert!(h.state().ui.prefs.viewport_aa, "the preference is on");
+
+    texturecraft_ui_egui::web_files::load(h.state_mut(), "saved.tcraft", bytes);
+    h.run_steps(4);
+    let d = &h.state().session.doc.project.display;
+    assert!(!d.msaa && !d.taa, "the saved AA-off setting survives opening from bytes");
+}

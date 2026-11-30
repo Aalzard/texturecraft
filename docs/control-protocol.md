@@ -772,8 +772,10 @@ remembered as a preference that a new project takes. A project opened from a fil
 settings it was saved with, and editing its mesh or UV layout leaves them alone. The Display panel
 has a checkbox for each. `display.set {"msaa": false, "taa": false}` gives the same pixel-exact view to agents.
 
-Renders and screenshots taken through automation and Export image are single frames (no `taa`
-accumulation) and follow `msaa`. Path-traced Rendering mode antialiases by its own sample jitter
+Renders taken through the `render` and `viewport_render` requests and Export image are single frames (no `taa`
+accumulation) and follow `msaa`. An unsized `viewport.screenshot` returns the view as shown, without
+rendering a new frame, so while `taa` is accumulating it can include the accumulated samples (a sized
+one renders a single frame). Path-traced Rendering mode antialiases by its own sample jitter
 and ignores both settings.
 ## Camera bookmarks
 

@@ -481,6 +481,12 @@ impl TextureCraftApp {
         }
     }
 
+    /// Records the current project as already seeded, so [`Self::apply_viewport_aa`] keeps the AA
+    /// flags it carries. For a project opened from saved bytes, which has no file path (the browser).
+    pub(crate) fn mark_viewport_aa_seeded(&mut self) {
+        self.aa_project_id = Some(self.session.project_id);
+    }
+
     /// Whether the viewport anti-aliases its edges (4× MSAA, what the top-bar AA toggle shows).
     pub fn viewport_aa(&self) -> bool {
         self.session.doc.project.display.msaa

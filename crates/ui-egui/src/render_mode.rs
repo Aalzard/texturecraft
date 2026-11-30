@@ -889,7 +889,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
             ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=32));
         });
         ui.horizontal(|ui| {
-            let size = app.render.shown.as_ref().map(|(w, h, _)| (*w, *h)).or(app.render.gpu.as_ref().map(|g| g.size));
+            let size = displayed_output_size(on_gpu, app.render.shown.as_ref().map(|(w, h, _)| (*w, *h)), app.render.gpu.as_ref().map(|g| g.size));
             if let Some((w, h)) = size {
                 ui.label(RichText::new(trf("Output: {w} × {h} px", &[("w", &w), ("h", &h)])).size(11.0).color(tk.text_dim));
             }
@@ -927,6 +927,12 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
 /// the camera moves a smaller preview is traced, and saving it would give the wrong size.
 fn gpu_save_ready(samples: u32, saving: bool, traced: Option<((u32, u32), (u32, u32))>) -> bool {
     samples > 0 && !saving && traced.is_some_and(|(size, full)| size == full)
+}
+
+/// The output size the panel shows: the GPU render's size while the GPU renders, else the CPU
+/// preview's. `shown` can hold an older saved image of another size while the GPU runs.
+fn displayed_output_size(on_gpu: bool, shown: Option<(u32, u32)>, gpu: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    if on_gpu { gpu.or(shown) } else { shown.or(gpu) }
 }
 
 /// Whether "Save render..." can save the CPU render: an image exists and it was traced for the

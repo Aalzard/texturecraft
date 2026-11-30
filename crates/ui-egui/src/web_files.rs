@@ -180,6 +180,10 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     match next {
         Ok(next) => {
             app.session.switch_to(next);
+            if ext == PROJECT_EXT {
+                // Saved bytes carry their own AA flags: the preference seeds new projects only
+                app.mark_viewport_aa_seeded();
+            }
             app.pbr_import = None;
             app.resize = None;
             app.layer_panel = Default::default();

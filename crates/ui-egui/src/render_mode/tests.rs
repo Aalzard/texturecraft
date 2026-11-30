@@ -3,8 +3,8 @@
 use super::frame_floor::{FLOOR_FRAMES, FLOOR_RANGE_S, FrameFloor};
 use super::spp_control::{MAX_SPP, SPP_GROW_PAUSE_FRAMES, SppControl, next_spp, rescale_spp};
 use super::{
-    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, cpu_save_ready, gpu_save_ready, gpu_scene_key,
-    holds_previous, scene_key, show_image, take_in_textures, textures_loading, traced_size,
+    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, cpu_save_ready, displayed_output_size, gpu_save_ready,
+    gpu_scene_key, holds_previous, scene_key, show_image, take_in_textures, textures_loading, traced_size,
 };
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::primitives;
@@ -386,4 +386,15 @@ fn the_cpu_render_saves_only_the_image_of_the_current_request() {
     assert!(!cpu_save_ready(true, None, Some("a")));
     assert!(!cpu_save_ready(false, Some("a"), Some("a")));
     assert!(!cpu_save_ready(true, Some("a"), None));
+}
+
+/// The panel's output size follows the active renderer: a stale saved CPU image of another size never hides the GPU size.
+#[test]
+fn displayed_output_size_follows_the_active_renderer() {
+    let (stale, gpu) = ((1920, 1080), (1024, 1024));
+    assert_eq!(displayed_output_size(true, Some(stale), Some(gpu)), Some(gpu));
+    assert_eq!(displayed_output_size(false, Some(stale), Some(gpu)), Some(stale));
+    assert_eq!(displayed_output_size(true, Some(stale), None), Some(stale));
+    assert_eq!(displayed_output_size(false, None, Some(gpu)), Some(gpu));
+    assert_eq!(displayed_output_size(true, None, None), None);
 }
