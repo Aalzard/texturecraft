@@ -4,8 +4,9 @@
 //!
 //! Methods: the app's `ping`, `command.run {id, params?}`, `command.list {filter?}`,
 //! `session.inspect`, plus `command.batch {steps}`, `project.open {path}`,
-//! `project.save {path?}`, `mesh.import {path, resolution?, name?}`, `mesh.reimport {path?,
-//! preserveStrokes?}`, `mesh.export {path, format?}`, `bake.mesh.add {path, cage?}`,
+//! `project.save {path?}`, `mesh.import {path, resolution?, name?}`,
+//! `mesh.reimport {path?, preserveStrokes?}`, `mesh.export {path, format?, recomputeNormals?}`,
+//! `bake.mesh.add {path, cage?}`,
 //! `resource.import {path}`, `material.save {path, layer?, name?}`, `material.load {path}`
 //! (workspace-scoped versions of the engine commands),
 //! `textures.export {dir, …}`, `render {view?, width?, height?, preset?, scale?, transparent?, yaw?,
@@ -50,6 +51,14 @@ fn str_of<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
 }
 
+/// An optional string parameter; any other type is an error naming it (never silently ignored).
+fn opt_str_of<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, AutomationError> {
+    match p.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(format!("`{k}` must be a string"))),
+    }
+}
+
 fn u32_of(p: &Value, k: &str) -> Result<Option<u32>, AutomationError> {
     match p.get(k) {
         None | Some(Value::Null) => Ok(None),
@@ -89,13 +98,14 @@ impl Headless {
                 if steps.len() > MAX_BATCH_STEPS {
                     return Err(bad(format!("at most {MAX_BATCH_STEPS} steps per batch")));
                 }
+
                 Ok(self.batch(steps))
             }
             "project.open" => self.open(required(p, "path")?),
             "project.save" => self.save(str_of(p, "path")),
             "mesh.import" => self.import_mesh(required(p, "path")?, u32_of(p, "resolution")?, str_of(p, "name")),
             "mesh.reimport" => self.reimport_mesh(str_of(p, "path"), bool_of(p, "preserveStrokes")?),
-            "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format")),
+            "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format"), bool_of(p, "recomputeNormals")?),
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),
             "material.save" => self.material_save(p),
@@ -111,7 +121,7 @@ impl Headless {
                     samples: u32_of(p, "samples")?,
                     bounces: u32_of(p, "bounces")?,
                     cpu: bool_of(p, "cpu")?,
-                    preset: str_of(p, "preset").map(str::to_string),
+                    preset: opt_str_of(p, "preset")?.map(str::to_string),
                     scale: u32_of(p, "scale")?,
                     transparent: bool_of(p, "transparent")?,
                 };
@@ -126,8 +136,9 @@ impl Headless {
     }
 }
 
-/// Answer one request line. A panic inside a command becomes an error reply (edits run on a
-/// snapshot, so the session stays consistent).
+/// Answer one request line. A panic inside a command becomes an error reply. `Session::edit`
+/// rolls the document back on unwind, but work outside it (scripted strokes) and other session
+/// state, such as the selection or tool, is not rolled back.
 pub fn respond(h: &Mutex<Headless>, line: &str) -> Value {
     let req: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -272,6 +283,33 @@ mod tests {
         assert!(r[5]["error"].as_str().unwrap().contains("not granted"), "{}", r[5]);
         assert_eq!(r[6]["result"]["completed"], 1);
         assert_eq!(r[6]["result"]["failed"]["index"], 1);
+    }
+
+    /// Hostile `render` sizes are errors that name the problem, refused before anything is
+    /// allocated or rendered: a wrong type (a numeric preset is not ignored), 0, an edge past
+    /// `u32`, a negative edge, a scale that is not 1, 2 or 4, and a size over the limit.
+    #[test]
+    fn hostile_render_sizes_are_errors() {
+        let h = session();
+        let mut h = h.lock().unwrap();
+        for (params, keyword) in [
+            (json!({"preset": 4, "samples": 1}), "`preset` must be a string"),
+            (json!({"preset": "huge", "samples": 1}), "unknown size preset"),
+            (json!({"width": 0, "samples": 1}), "render size 0x0"),
+            (json!({"width": 0, "height": 0}), "render size 0x0"),
+            (json!({"width": u64::from(u32::MAX) + 1, "samples": 1}), "`width` must be a whole number"),
+            (json!({"height": -16, "samples": 1}), "`height` must be a whole number"),
+            (json!({"width": 1.5e300, "samples": 1}), "`width` must be a whole number"),
+            (json!({"scale": 3, "samples": 1}), "render scale 3"),
+            (json!({"scale": 0}), "render scale 0"),
+            (json!({"width": u32::MAX, "height": u32::MAX, "scale": 4, "samples": 1}), "over the export limit"),
+            (json!({"preset": "4k", "samples": 1}), "over the export limit of 2048"),
+            (json!({"transparent": "yes", "samples": 1}), "`transparent` must be true or false"),
+            (json!({"transparent": true}), "needs a path-traced render"),
+        ] {
+            let error = h.handle("render", &params).unwrap_err().to_string();
+            assert!(error.contains(keyword), "{params}: {error}");
+        }
     }
 
     #[test]

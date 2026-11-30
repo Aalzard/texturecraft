@@ -18,6 +18,10 @@ use crate::security::MAX_BATCH_STEPS;
 use crate::workspace::authorize_command;
 use crate::{AutomationError, BridgeClient, Headless, bad};
 
+mod export_map_params;
+
+pub use export_map_params::ExportMapParams;
+
 /// Where tools run.
 pub enum Backend {
     /// An in-process session.
@@ -137,6 +141,9 @@ pub struct MeshExportParams {
     /// written next to it) or usdz (textures packaged); default: from the extension, else obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Replace stored normals with smooth area-weighted normals on the exported copy (default false).
+    #[serde(default, rename = "recomputeNormals", skip_serializing_if = "Option::is_none")]
+    pub recompute_normals: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -152,12 +159,27 @@ pub struct ExportParams {
     /// File format override: png, jpg, tga, tif, exr, …
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// none | dilation | dilationDefault | infinite
+    /// Bit depth override (8, 16 or 32, depending on the format).
+    #[serde(default, rename = "bitDepth", skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u8>,
+    /// Apply ordered dithering to 8-bit outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dithering: Option<bool>,
+    /// none | dilation | dilationDefault | diffusion | infinite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<String>,
+    /// Padding width in texels for dilation and diffusion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dilation: Option<u32>,
     /// Output size in pixels (power of two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,
+    /// Settings for individual maps in the selected template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maps: Option<Vec<ExportMapParams>>,
+    /// Write shader settings for the exported sets (true) or the specified texture set indexes.
+    #[serde(default, rename = "shaderParameters", skip_serializing_if = "Option::is_none")]
+    pub shader_parameters: Option<Value>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -232,7 +254,8 @@ pub struct RenderParams {
     pub cpu: Option<bool>,
     /// Size preset: hd (1920x1080), qhd (2560x1440), 4k (3840x2160), square-1k, square-2k.
     /// `width`/`height` override its edges; one edge alone keeps the preset's (or the
-    /// viewport's) aspect ratio.
+    /// viewport's) aspect ratio. This render stays within 2048 px a side, so qhd and 4k are
+    /// refused here unless `width`/`height` bring them under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     /// Render multiplier per side, 1 (default), 2 or 4; the result must stay within 2048 px.
@@ -261,6 +284,11 @@ pub struct ScreenshotParams {
     /// Render multiplier per side: 1, 2 or 4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<u32>,
+    /// Asking for a transparent background is passed on to the app, which refuses it for the
+    /// real-time view with an error (only a path-traced `viewport_render` can draw one); it is
+    /// never dropped, which would return an opaque image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -307,6 +335,13 @@ fn image_result(r: Result<Value, AutomationError>, note: &str, refit: bool) -> R
     })
 }
 
+/// Whether a `viewport_screenshot` reply is shrunk to [`MAX_PNG_SIDE`]: only the view as shown is.
+/// A request that names a size, preset or scale gets exactly that size, or the app's error when
+/// it is over the limit (the control protocol: never a silent downscale).
+fn screenshot_refit(p: &ScreenshotParams) -> bool {
+    p.width.is_none() && p.height.is_none() && p.preset.is_none() && p.scale.is_none()
+}
+
 fn params<T: Serialize>(p: &T) -> Value {
     serde_json::to_value(p).unwrap_or(Value::Null)
 }
@@ -340,8 +375,9 @@ impl TexturecraftMcp {
         match &*self.backend {
             Backend::Headless(h) => {
                 let (h, m) = (h.clone(), method.to_string());
-                // A panicking command poisons the lock, but edits run on a document snapshot
-                // (`Session::edit`), so the session stays consistent: keep serving.
+                // A panicking command poisons the lock: keep serving. `Session::edit` rolls the
+                // document back on unwind, but work outside it (scripted strokes) and other
+                // session state, such as the selection or tool, is not rolled back.
                 tokio::task::spawn_blocking(move || h.lock().unwrap_or_else(PoisonError::into_inner).handle(&m, &p))
                     .await
                     .unwrap_or_else(|_| Err(AutomationError::Other(format!("internal error in `{method}`"))))
@@ -533,9 +569,11 @@ impl TexturecraftMcp {
         image_result(self.call("render", params(&p)).await, &note, false)
     }
 
-    #[tool(description = "Bridge mode: PNG of the live app's 3D or 2D viewport.")]
+    #[tool(
+        description = "Bridge mode: PNG of the live app's 3D or 2D viewport. With width/height, a preset or a render scale (1, 2, 4) the app renders the view again at that size (up to 4096 px a side; an over-limit size is an error)."
+    )]
     async fn viewport_screenshot(&self, Parameters(p): Parameters<ScreenshotParams>) -> Result<CallToolResult, McpError> {
-        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", true)
+        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", screenshot_refit(&p))
     }
 
     #[tool(description = "Bridge mode: PNG of the whole app window (downscaled to 2048 px a side at most).")]
@@ -582,6 +620,29 @@ mod tests {
         })
         .await;
         assert!(mcp.call("session.inspect", json!({})).await.is_ok());
+    }
+
+    /// A sized screenshot is not shrunk behind the caller's back; the unsized view still is.
+    #[test]
+    fn a_sized_screenshot_is_not_refitted() {
+        assert!(screenshot_refit(&ScreenshotParams::default()));
+        assert!(screenshot_refit(&ScreenshotParams { view: Some("2d".into()), ..ScreenshotParams::default() }));
+        for p in [
+            ScreenshotParams { width: Some(4096), ..ScreenshotParams::default() },
+            ScreenshotParams { height: Some(3000), ..ScreenshotParams::default() },
+            ScreenshotParams { preset: Some("4k".into()), ..ScreenshotParams::default() },
+            ScreenshotParams { scale: Some(2), ..ScreenshotParams::default() },
+        ] {
+            assert!(!screenshot_refit(&p), "{p:?}");
+        }
+    }
+
+    /// `transparent` is forwarded to the app (which refuses it) instead of being ignored.
+    #[test]
+    fn a_transparent_screenshot_request_reaches_the_app() {
+        let p: ScreenshotParams = serde_json::from_value(json!({"width": 512, "transparent": true})).unwrap();
+        assert_eq!(params(&p), json!({"width": 512, "transparent": true}));
+        assert_eq!(params(&ScreenshotParams::default()), json!({}));
     }
 
     #[test]

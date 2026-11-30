@@ -8,10 +8,14 @@ use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::Mode;
 
+/// The AA button and Alt+A switch both settings, the choice is a preference a new project takes, and painting and Rendering mode keep working.
 #[test]
 fn aa_toggle_switches_taa_persists_and_keeps_painting_working() {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.run_steps(4);
     let aa = |h: &Harness<'_, TextureCraftApp>| {
         let d = &h.state().session.doc.project.display;
@@ -57,10 +61,14 @@ fn aa_toggle_switches_taa_persists_and_keeps_painting_working() {
     h.run_steps(3);
 }
 
+/// The top bar's camera button opens the Export image window, whose settings are part of the preferences.
 #[test]
 fn camera_button_opens_export_image() {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.run_steps(4);
     assert!(!h.state().ui.windows.image_export);
     h.get_by_label("Export image (resolution, render scale, transparency) (Ctrl+Shift+P)").click();
@@ -72,4 +80,30 @@ fn camera_button_opens_export_image() {
     let prefs = serde_json::to_value(&h.state().ui.prefs).unwrap();
     assert_eq!(prefs["image_export"]["scale"], 1);
     assert_eq!(prefs["viewport_aa"], true);
+}
+
+/// The preference seeds a new project; it never overwrites what a project already chose.
+#[test]
+fn a_changed_mesh_or_an_opened_project_keeps_its_own_anti_aliasing() {
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.run_steps(4);
+    assert!(h.state().ui.prefs.viewport_aa, "the preference is on");
+
+    // The temporal refinement is off for this project only; a UV layout change gives the mesh a new id.
+    h.state_mut().session.doc.project.display.taa = false;
+    h.state_mut().session.mesh_id += 1;
+    h.run_steps(3);
+    let d = &h.state().session.doc.project.display;
+    assert!(!d.taa && d.msaa, "a new mesh id of the same project leaves its settings alone");
+
+    // A project opened from a file keeps the multisampling it was saved with.
+    texturecraft_engine::execute(&mut h.state_mut().session, "project.new", &json!({"mesh": "sphere", "resolution": 128})).unwrap();
+    h.state_mut().session.path = Some("opened.tcraft".into());
+    h.state_mut().session.doc.project.display.msaa = false;
+    h.run_steps(3);
+    assert!(!h.state().session.doc.project.display.msaa, "an opened project's saved setting wins over the preference");
 }

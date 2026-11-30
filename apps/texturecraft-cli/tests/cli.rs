@@ -1,12 +1,23 @@
 //! Drives the `texturecraft-cli` binary.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
 
+// Nextest 0.9.130+ remaps this variable when an archive is extracted on another
+// runner. Cargo's compile-time path still supports ordinary `cargo test`.
+fn cli_binary() -> OsString {
+    cli_binary_path(std::env::var_os("CARGO_BIN_EXE_texturecraft-cli"))
+}
+
+fn cli_binary_path(runner_path: Option<OsString>) -> OsString {
+    runner_path.unwrap_or_else(|| env!("CARGO_BIN_EXE_texturecraft-cli").into())
+}
+
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_texturecraft-cli")).args(args).output().unwrap()
+    Command::new(cli_binary()).args(args).output().unwrap()
 }
 
 fn ok(args: &[&str]) -> String {
@@ -33,9 +44,9 @@ fn p(path: &Path) -> &str {
 #[test]
 fn version_and_usage_errors() {
     let v = ok(&["--version"]);
-    assert!(v.starts_with("TextureCraft "), "{v}");
+    assert!(v.starts_with("texturecraft-cli "), "{v}");
     assert_eq!(v.lines().count(), 1);
-    assert!(ok(&["--help"]).contains("texturecraft-cli mcp"));
+    assert!(ok(&["--help"]).contains("Usage: texturecraft-cli <COMMAND>"));
     assert_eq!(cli(&[]).status.code(), Some(2));
     assert_eq!(cli(&["frobnicate"]).status.code(), Some(2));
     assert_eq!(cli(&["info", "--bogus"]).status.code(), Some(2));
@@ -43,8 +54,8 @@ fn version_and_usage_errors() {
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("error"));
     assert_eq!(cli(&["run", "builtin:nope", "layer.add.fill"]).status.code(), Some(1));
-    assert_eq!(cli(&["run", "builtin:cube", "layer.add.fill", "{not json"]).status.code(), Some(1));
-    assert_eq!(cli(&["render", "builtin:cube", "x.png", "--size", "big"]).status.code(), Some(1));
+    assert_eq!(cli(&["run", "builtin:cube", "layer.add.fill", "{not json"]).status.code(), Some(2));
+    assert_eq!(cli(&["render", "builtin:cube", "x.png", "--size", "big"]).status.code(), Some(2));
 }
 
 #[test]
@@ -62,7 +73,7 @@ fn new_info_run_bake_export_batch() {
     assert!(r["layer"].is_u64(), "{r}");
     assert_eq!(json(&["info", p(&b)])["layers"][0]["kind"], "fill");
 
-    ok(&["bake", p(&b), "--resolution", "128", "--maps", "ambientOcclusion,curvature"]);
+    ok(&["bake", p(&b), "--resolution", "128", "--maps", "ambientOcclusion,curvature", "--in-place"]);
     let maps = json(&["info", p(&b)])["textureSets"][0]["baked"]["maps"].clone();
     assert_eq!(maps.as_array().unwrap().len(), 2, "{maps}");
 
@@ -85,6 +96,38 @@ fn new_info_run_bake_export_batch() {
 }
 
 #[test]
+fn batch_rejects_non_string_paths() {
+    let directory = tmp("batch-paths");
+    let script = directory.join("script.json");
+    let unexpected_project = directory.join("unexpected.tcraft");
+    let invalid_open = serde_json::json!({"steps": [], "open": false, "save": p(&unexpected_project)});
+    let invalid_save = serde_json::json!({
+        "open": "builtin:cube",
+        "save": [p(&unexpected_project)],
+        "steps": [{"id": "file.saveCopy", "params": {"path": p(&unexpected_project)}}]
+    });
+
+    for (body, field) in [(invalid_open, "open"), (invalid_save, "save")] {
+        std::fs::write(&script, body.to_string()).unwrap();
+        let output = cli(&["batch", p(&script)]);
+
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{field}: {error}");
+        assert!(error.contains(&format!("`{field}` field must be a string")), "{error}");
+        assert!(output.stdout.is_empty());
+        assert!(!unexpected_project.exists());
+    }
+
+    std::fs::write(&script, r#"{"steps":[],"open":null,"save":null}"#).unwrap();
+    let reply = json(&["batch", p(&script)]);
+
+    assert_eq!(reply["completed"], 0);
+    assert!(reply["failed"].is_null());
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn info_on_a_mesh_reports_uvs() {
     let d = tmp("mesh");
     let obj = d.join("quad.obj");
@@ -101,7 +144,7 @@ fn info_on_a_mesh_reports_uvs() {
 fn serve_takes_the_automation_root_spelling_too() {
     use std::io::Write as _;
     let d = tmp("automation-root");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_texturecraft-cli"))
+    let mut child = Command::new(cli_binary())
         .args(["serve", "--automation-write-root", p(&d)])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -141,6 +184,34 @@ fn render_writes_a_png() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Without a GPU, the viewport render's error says what still works, and that does work. A backend
+/// this platform lacks stands in for a machine without a GPU: the CLI's wgpu instance reads
+/// `WGPU_BACKEND`.
+#[test]
+fn render_without_a_gpu_points_to_path_tracing() {
+    let d = tmp("no-gpu");
+    let out = d.join("cube.png");
+    let absent = if cfg!(target_os = "macos") { "dx12" } else { "metal" };
+    let render = |extra: &[&str]| {
+        Command::new(cli_binary())
+            .env("WGPU_BACKEND", absent)
+            .env_remove("WGPU_ADAPTER_NAME")
+            .env_remove("WGPU_POWER_PREF")
+            .args(["render", "builtin:cube", p(&out), "--size", "64x64"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let o = render(&[]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot render") && err.contains("path tracing (`samples`) needs no GPU"), "{err}");
+    let o = render(&["--samples", "2"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(image::open(&out).unwrap().width(), 64);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn path_traced_render_needs_no_gpu() {
     let d = tmp("trace");
@@ -159,20 +230,21 @@ fn path_traced_render_needs_no_gpu() {
     // --camera looks through a camera saved in the project; an unknown name is an error.
     let proj = d.join("cams.tcraft");
     ok(&["run", "builtin:cube", "camera.set", r#"{"yaw": 80, "distance": 9}"#, "-o", p(&proj)]);
-    ok(&["run", p(&proj), "camera.add", r#"{"name": "Side"}"#, "-o", p(&proj)]);
+    ok(&["run", p(&proj), "camera.add", r#"{"name": "Side"}"#, "-o", p(&proj), "--in-place"]);
     ok(&["render", p(&proj), p(&out), "--size", "48x32", "--camera", "Side", "--samples", "2", "--cpu"]);
     assert_eq!(cli(&["render", p(&proj), p(&out), "--camera", "Nope", "--samples", "2", "--cpu"]).status.code(), Some(1));
-    assert_eq!(cli(&["render", "builtin:cube", p(&out), "--samples", "0"]).status.code(), Some(1));
+    assert_eq!(cli(&["render", "builtin:cube", p(&out), "--samples", "0"]).status.code(), Some(2));
     assert_eq!(cli(&["render", "builtin:cube", p(&out), "--samples", "4", "--view", "2d"]).status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `render` sizes (`--size`, `--width`, `--scale`), a transparent background, and the errors for what cannot be met.
 #[test]
 fn render_resolution_scale_and_transparency() {
     let d = tmp("resolution");
     let out = d.join("ball.png");
     // --scale multiplies the chosen size; one edge keeps the 1280x800 viewport's aspect ratio.
-    ok(&["render", "builtin:material_ball", p(&out), "--size", "40x24", "--scale", "2x", "--samples", "1", "--cpu"]);
+    ok(&["render", "builtin:material_ball", p(&out), "--size", "40x24", "--scale", "2", "--samples", "1", "--cpu"]);
     assert_eq!(image::open(&out).unwrap().to_rgba8().dimensions(), (80, 48));
     ok(&["render", "builtin:material_ball", p(&out), "--width", "64", "--samples", "1", "--cpu"]);
     assert_eq!(image::open(&out).unwrap().to_rgba8().dimensions(), (64, 40));
@@ -181,19 +253,23 @@ fn render_resolution_scale_and_transparency() {
     let img = image::open(&out).unwrap().to_rgba8();
     assert_eq!(img.get_pixel(0, 0).0[3], 0, "the backdrop is gone");
     assert_eq!(img.get_pixel(48, 28).0[3], 255, "the ball stays opaque");
-    // Clear errors: a bad scale, a size over the limit, an unknown preset, transparency without path tracing.
-    for bad in [
-        vec!["--scale", "3", "--samples", "1"],
-        vec!["--size", "2048x2048", "--scale", "4", "--samples", "1"],
-        vec!["--preset", "huge", "--samples", "1"],
-        vec!["--transparent"],
+    // Clear errors, each naming its own cause. A size over the limit is a failed render (exit 1);
+    // the rest is refused before anything is rendered (usage error, exit 2).
+    for (bad, code, keyword) in [
+        (vec!["--scale", "3", "--samples", "1"], 2, "--scale"),
+        (vec!["--scale", "2x", "--samples", "1"], 2, "--scale"),
+        (vec!["--size", "2048x2048", "--scale", "4", "--samples", "1"], 1, "export limit"),
+        (vec!["--preset", "huge", "--samples", "1"], 2, "--preset"),
+        (vec!["--transparent"], 2, "--samples"),
+        (vec!["--size", "64x64", "--width", "32", "--samples", "1"], 2, "--width"),
+        (vec!["--size", "64x64", "--preset", "hd", "--samples", "1"], 2, "--preset"),
     ] {
         let mut args = vec!["render", "builtin:cube", p(&out)];
         args.extend(bad.iter().copied());
         let o = cli(&args);
-        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert_eq!(o.status.code(), Some(code), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr);
-        assert!(["render scale", "limit", "preset", "transparent"].iter().any(|k| err.contains(k)), "{args:?}: {err}");
+        assert!(err.contains(keyword), "{args:?}: {err}");
     }
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -13,10 +13,11 @@ use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::state::{ImageExport, Mode};
 
-/// The renderer view an export renders into (dropped afterwards; never shown).
+/// The renderer view an export renders into (dropped afterwards; never shown). Any id that is
+/// not [`crate::viewport::VIEW_3D`] or [`crate::viewport::VIEW_2D`] would do; this one is far from them.
 pub const VIEW_EXPORT: u64 = 0xE0;
 /// Largest exported edge in the app, before the GPU's own limit.
-pub const MAX_SIDE: u32 = 4096;
+pub const MAX_SIDE: u32 = output::MAX_EXPORT_SIDE;
 
 /// The size request of the saved settings.
 pub fn request(e: &ImageExport) -> SizeRequest {
@@ -34,7 +35,7 @@ pub fn resolve(e: &ImageExport, base: [u32; 2], max_side: u32, limit: &'static s
 }
 
 /// The ceiling for real-time exports: [`MAX_SIDE`] or the GPU's texture limit, whichever is lower.
-fn gpu_limit(app: &TextureCraftApp) -> (u32, &'static str) {
+pub(crate) fn gpu_limit(app: &TextureCraftApp) -> (u32, &'static str) {
     let gpu = app.render_state.as_ref().map_or(MAX_SIDE, |rs| rs.device.limits().max_texture_dimension_2d);
     if gpu < MAX_SIDE { (gpu, "GPU texture limit") } else { (MAX_SIDE, "export limit") }
 }
@@ -57,6 +58,23 @@ pub fn render_view(app: &TextureCraftApp, view: u64, req: &SizeRequest) -> Resul
     let out = gpu.renderer.read_view(&rs.device, &rs.queue, VIEW_EXPORT);
     gpu.renderer.drop_view(VIEW_EXPORT);
     out.ok_or_else(|| tr("Couldn't read the render back from the GPU").to_string())
+}
+
+/// An edge typed or dragged into the Width or Height box: 0 stays Auto, anything else is kept
+/// within [`output::MIN_SIDE`] and [`MAX_SIDE`] (a smaller size is refused by the resolver, which
+/// would leave the window in an error state with no way to see why).
+pub(crate) fn clamp_edge(pixels: u32) -> u32 {
+    if pixels == 0 { 0 } else { pixels.clamp(output::MIN_SIDE, MAX_SIDE) }
+}
+
+/// Choose the size preset `id` (empty: the viewport's size). The width and height go back to Auto,
+/// so an edge left from an earlier choice does not silently override the preset's.
+pub(crate) fn choose_preset(e: &mut ImageExport, id: &str) {
+    if e.preset != id {
+        e.preset = id.to_string();
+        e.width = 0;
+        e.height = 0;
+    }
 }
 
 /// The camera button and `ui.imageExport`: open (or close) the Export image window.
@@ -88,8 +106,22 @@ pub(crate) fn save_png(app: &mut TextureCraftApp, name: String, w: u32, h: u32, 
     }
 }
 
+/// The project's name as a file name stem.
 fn file_stem(app: &TextureCraftApp) -> String {
     texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name)
+}
+
+/// The size the Export image settings are resolved against: in Rendering mode the view size
+/// it traces at (points), else the 3D view's last frame (physical pixels, what the real-time
+/// export renders again). They differ on a HiDPI screen, so the window shows each mode's own.
+pub fn base_size(app: &TextureCraftApp) -> Option<[u32; 2]> {
+    if app.ui.mode == Mode::Rendering {
+        return app.render.base_size();
+    }
+    app.render_state.as_ref().and_then(|rs| {
+        let r = rs.renderer.read();
+        r.callback_resources.get::<crate::gpu::GpuState>().and_then(|g| g.renderer.last_frame(crate::viewport::VIEW_3D)).map(|f| f.size)
+    })
 }
 
 /// The Export image window.
@@ -99,32 +131,33 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
     let mut open = true;
     let rendering = app.ui.mode == Mode::Rendering;
-    let base = app.render_state.as_ref().and_then(|rs| {
-        let r = rs.renderer.read();
-        r.callback_resources.get::<crate::gpu::GpuState>().and_then(|g| g.renderer.last_frame(crate::viewport::VIEW_3D)).map(|f| f.size)
-    });
+    let base = base_size(app);
     let mut save = false;
     crate::windows::window("image_export", tr("Export image"), &mut open).default_width(280.0).show(ctx, |ui| {
         let e = &mut app.ui.prefs.image_export;
         egui::Grid::new("image_export_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(tr("Preset"));
             let shown = if e.preset.is_empty() { tr("Viewport size").to_string() } else { preset_label(&e.preset) };
+            let mut chosen = e.preset.clone();
             egui::ComboBox::from_id_salt("image_export_preset").selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(&mut e.preset, String::new(), tr("Viewport size"));
+                ui.selectable_value(&mut chosen, String::new(), tr("Viewport size"));
                 for p in PRESETS {
-                    ui.selectable_value(&mut e.preset, p.id.to_string(), preset_label(p.id));
+                    ui.selectable_value(&mut chosen, p.id.to_string(), preset_label(p.id));
                 }
             });
+            choose_preset(e, &chosen);
             ui.end_row();
             ui.label(tr("Width"));
             ui.add(egui::DragValue::new(&mut e.width).range(0..=MAX_SIDE).custom_formatter(|v, _| if v < 1.0 { tr("Auto").into() } else { format!("{v:.0}") }))
                 .on_hover_text(tr("Pixels; Auto follows the preset or the viewport and keeps its aspect ratio"));
+            e.width = clamp_edge(e.width);
             ui.end_row();
             ui.label(tr("Height"));
             ui.add(
                 egui::DragValue::new(&mut e.height).range(0..=MAX_SIDE).custom_formatter(|v, _| if v < 1.0 { tr("Auto").into() } else { format!("{v:.0}") }),
             )
             .on_hover_text(tr("Pixels; Auto follows the preset or the viewport and keeps its aspect ratio"));
+            e.height = clamp_edge(e.height);
             ui.end_row();
             ui.label(tr("Render scale"));
             ui.horizontal(|ui| {
@@ -178,6 +211,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
 }
 
+/// A preset's menu text: its id and size.
 fn preset_label(id: &str) -> String {
     match output::preset(id) {
         Some(p) => format!("{} ({}\u{d7}{})", p.id.to_uppercase(), p.width, p.height),
@@ -189,6 +223,36 @@ fn preset_label(id: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Typing a size under the minimum (or over the maximum) lands on a size the resolver accepts.
+    #[test]
+    fn edges_are_auto_or_within_the_limits() {
+        assert_eq!(clamp_edge(0), 0, "Auto stays Auto");
+        assert_eq!(clamp_edge(1), output::MIN_SIDE);
+        assert_eq!(clamp_edge(output::MIN_SIDE - 1), output::MIN_SIDE);
+        assert_eq!(clamp_edge(1000), 1000);
+        assert_eq!(clamp_edge(u32::MAX), MAX_SIDE);
+        for typed in [1, 5, 15, 16, 4096, 100_000] {
+            let e = ImageExport { width: clamp_edge(typed), scale: 1, ..ImageExport::default() };
+            assert!(resolve(&e, [1000, 1000], MAX_SIDE, "x").is_ok(), "{typed}");
+        }
+    }
+
+    /// A preset replaces the explicit edges, so it is not overridden by an old width.
+    #[test]
+    fn choosing_a_preset_resets_the_edges() {
+        let mut e = ImageExport { width: 300, height: 200, ..ImageExport::default() };
+        choose_preset(&mut e, "hd");
+        assert_eq!((e.preset.as_str(), e.width, e.height), ("hd", 0, 0));
+        assert_eq!(resolve(&e, [1000, 500], 4096, "x"), Ok([1920, 1080]));
+        // The same choice again keeps the edges typed since.
+        e.width = 960;
+        choose_preset(&mut e, "hd");
+        assert_eq!(e.width, 960);
+        choose_preset(&mut e, "");
+        assert_eq!((e.preset.as_str(), e.width), ("", 0));
+    }
+
+    /// The saved settings resolve like a headless request: viewport default, one edge keeps the aspect ratio, a hand-edited scale is refused.
     #[test]
     fn settings_map_to_size_requests() {
         let mut e = ImageExport::default();
